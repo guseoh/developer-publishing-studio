@@ -202,7 +202,8 @@ sealed class StudioWindow : Form
     void OnClosing(object sender, FormClosingEventArgs e)
     {
         SaveBounds();
-        bool asked = e.CloseReason == CloseReason.UserClosing && pageReady && !mayClose;
+        // Only a shutdown cannot wait. Closing from the task manager is not "UserClosing", but it can.
+        bool asked = e.CloseReason != CloseReason.WindowsShutDown && pageReady && !mayClose;
         if (asked)
         {
             e.Cancel = true;
