@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/server/main.ts",
+    "shortcut": "node src/server/shortcut.ts",
     "build": "vite build",
     "dev": "node --watch-path=src/server src/server/main.ts --no-open",
     "typecheck": "tsc --noEmit",
@@ -17,6 +18,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/lang-yaml": "^6.1.4",

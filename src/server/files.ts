@@ -13,10 +13,10 @@ export function dataDirectory(env: NodeJS.ProcessEnv = process.env, platform: st
 }
 
 /** Replaces a file in one step: readers see the old or the new content, never a partial one. */
-export async function writeAtomic(target: string, content: string | Uint8Array): Promise<void> {
+export async function writeAtomic(target: string, content: string | Uint8Array, newMode = 0o644): Promise<void> {
   await mkdir(path.dirname(target), { recursive: true });
   const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomBytes(4).toString("hex")}.studio-tmp`);
-  const mode = await stat(target).then((entry) => entry.mode & 0o777, () => 0o644);
+  const mode = await stat(target).then((entry) => entry.mode & 0o777, () => newMode);
   try {
     const handle = await open(temporary, "wx", mode);
     try {

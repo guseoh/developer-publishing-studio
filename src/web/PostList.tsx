@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import type { Issue, PostSummary } from "../shared/types.ts";
 
-type Props = { posts: PostSummary[]; current: string | null; issues: Issue[]; onOpen: (path: string) => void };
+type Props = { posts: PostSummary[]; current: string | null; issues: Issue[]; onOpen: (path: string) => void; onNew: () => void };
 
-export function PostList({ posts, current, issues, onOpen }: Props) {
+export function PostList({ posts, current, issues, onOpen, onNew }: Props) {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState<"all" | "draft">("all");
   const drafts = posts.filter((post) => post.draft).length;
@@ -16,10 +16,10 @@ export function PostList({ posts, current, issues, onOpen }: Props) {
     <nav className="posts" aria-label="글 목록">
       <div className="posts-tools">
         <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="제목, 경로, 카테고리" aria-label="글 검색" />
-        <div className="choice" role="group" aria-label="글 상태">
+        <div className="posts-row"><div className="choice" role="group" aria-label="글 상태">
           <button aria-pressed={only === "all"} onClick={() => setOnly("all")}>전체 {posts.length}</button>
           <button aria-pressed={only === "draft"} onClick={() => setOnly("draft")}>초안 {drafts}</button>
-        </div>
+        </div><button className="new" onClick={onNew}>새 글</button></div>
       </div>
       <ul>
         {shown.map((post) => (

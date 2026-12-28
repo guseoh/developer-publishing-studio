@@ -5,12 +5,17 @@ import { cp, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { snippet } from "@codemirror/autocomplete";
+import { EditorState, type Transaction } from "@codemirror/state";
 import type { PreviewStatus } from "../../src/shared/types.ts";
 import { parseCheckOutput } from "../../src/server/checks.ts";
 import { PostStore } from "../../src/server/posts.ts";
 import { Preview } from "../../src/server/preview.ts";
 import { loadProject, runCommand } from "../../src/server/project.ts";
+import { readLibrary } from "../../src/server/library.ts";
 import { SnapshotStore } from "../../src/server/snapshots.ts";
+import { fits, readInfo, setField } from "../../src/web/frontmatter.ts";
+import { toTemplate } from "../../src/web/snippets.ts";
 import { until } from "../fixtures/blog.ts";
 
 const project = await loadProject(process.env.BLOG_DIR ?? "../guseoh.github.io");
@@ -62,6 +67,46 @@ test("format 명령은 이미 정리된 글을 바꾸지 않는다", async () =>
   }
 });
 
+test("블로그의 스니펫을 모두 쓸 수 있다", async () => {
+  const { snippets, warnings } = await readLibrary(project);
+  assert.ok(snippets.length > 0);
+  assert.deepEqual(snippets.filter((entry) => !toTemplate(entry.body)).map((entry) => entry.name), []);
+  assert.deepEqual(warnings, []);
+
+  // The same text VS Code inserts: first choice, default value, today's date.
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const now = new Date();
+  for (const { name, body } of snippets) {
+    const expected = body
+      .replace("${CURRENT_YEAR}", String(now.getFullYear())).replace("${CURRENT_MONTH}", pad(now.getMonth() + 1)).replace("${CURRENT_DATE}", pad(now.getDate()))
+      .replace(/\$\{\d+\|([^,|]*)[^|]*\|\}/g, "$1").replace(/\$\{\d+:([^}]*)\}/g, "$1").replace(/\$\{\d+\}/g, "");
+    let state = EditorState.create();
+    const view = { get state() { return state; }, dispatch: (transaction: Transaction) => { state = transaction.state; } };
+    snippet(toTemplate(body, now)!.text)(view as never, null, 0, 0);
+    assert.equal(state.doc.toString(), expected, name);
+  }
+});
+
+test("글 정보의 어떤 항목을 고쳐도 다른 줄은 그대로다", async () => {
+  for (const { path: post } of list) {
+    const { source } = await posts.read(post);
+    const { values, locked } = readInfo(source);
+    assert.equal(locked, undefined, post);
+    for (const [key, value] of Object.entries(values)) {
+      assert.equal(setField(source, key, value as never, { date: fits(value, "date") && typeof value === "string" }), source, `${post} ${key}`);
+      if (typeof value !== "string" || fits(value, "date")) continue;
+      const before = source.split("\n");
+      const after = setField(source, key, `${value} 고침`).split("\n");
+      assert.equal(after.length, before.length, `${post} ${key}`);
+      assert.deepEqual(after.filter((line, index) => line !== before[index]).length, 1, `${post} ${key}`);
+    }
+    const tags = values.tags as string[];
+    const added = setField(source, "tags", [...tags, "새 태그"]);
+    assert.deepEqual(added.split("\n").filter((line) => !source.split("\n").includes(line)).map((line) => line.trim()), ["- 새 태그"], post);
+    assert.equal(setField(added, "tags", tags), source, post);
+  }
+});
+
 test("실제 개발 서버에서 글이 열린다", async () => {
   const states: PreviewStatus[] = [];
   const preview = new Preview(project, (status) => states.push(status));
@@ -75,6 +120,11 @@ test("실제 개발 서버에서 글이 열린다", async () => {
     const response = await fetch(`${url}${urls[post.path]}`);
     assert.equal(response.status, 200);
     assert.ok((await response.text()).includes("<article"));
+    // The dev server has written the schema by now, and the form depends on it.
+    const { fields } = await readLibrary(project);
+    for (const name of ["title:text", "description:text", "date:date", "category:text", "tags:list", "series:text", "chapter:number", "testedWith:map", "draft:boolean"]) {
+      assert.ok(fields.some((field) => `${field.name}:${field.kind}` === name), name);
+    }
   } finally {
     preview.close();
   }

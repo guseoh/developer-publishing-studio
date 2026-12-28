@@ -21,11 +21,12 @@ after(() => blog.remove());
 test("목록은 틀 파일을 빼고 글 정보를 읽는다", async () => {
   const list = await posts.list();
   assert.deepEqual(list.map((entry) => entry.path), ["jpa/crlf.md", "jpa/one.md", "security/two.md"]);
-  assert.deepEqual(list[2], { path: "security/two.md", title: "둘", category: "JPA", date: "2026-12-01", draft: true });
+  assert.deepEqual(list[2], { path: "security/two.md", title: "둘", category: "JPA", date: "2026-12-01", draft: true, tags: ["JPA"] });
 });
 
 test("글 정보가 깨져도 목록에 나온다", () => {
-  assert.deepEqual(readSummary('---\ntitle: "제목"\ndate: 2026-01-02\ntags: [a\n---\n', "x/y.md"), { title: "제목", category: "", date: "2026-01-02", draft: false });
+  assert.deepEqual(readSummary('---\ntitle: "제목"\ndate: 2026-01-02\ntags: [a\n---\n', "x/y.md"), { title: "제목", category: "", date: "2026-01-02", draft: false, tags: [] });
+  assert.deepEqual(readSummary("---\ntags: [a, 2]\nseries: s\nchapter: 3\n---\n", "x/y.md"), { title: "y", category: "", date: "", draft: false, tags: ["a", "2"], series: "s", chapter: 3 });
   assert.equal(readSummary("본문만", "x/y.md").title, "y");
 });
 

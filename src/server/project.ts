@@ -9,6 +9,8 @@ import { StudioError } from "./errors.ts";
 export const PROTOCOL = 1;
 const COMMANDS = ["check", "format", "newPost"] as const;
 export type CommandName = (typeof COMMANDS)[number];
+const FILES = ["snippets", "schema", "series", "tags"] as const;
+export type FileName = (typeof FILES)[number];
 
 export type Project = {
   root: string;
@@ -16,7 +18,8 @@ export type Project = {
   contentDir: string;
   /** Repository-relative content folder with a trailing "/". */
   contentPrefix: string;
-  watchFiles: string[];
+  /** Optional files Studio reads, as absolute paths inside the blog. */
+  files: Partial<Record<FileName, string>>;
   commands: Record<CommandName, string[]>;
   fingerprint: string;
 };
@@ -66,17 +69,20 @@ export async function loadProject(folder: string): Promise<Project> {
     commands[name] = command as string[];
   }
 
-  const watchFiles = [config.series, config.tags]
-    .filter((entry): entry is string => typeof entry === "string")
-    .map((entry) => path.join(root, entry))
-    .filter((entry) => isInside(root, entry));
+  const files: Project["files"] = {};
+  for (const name of FILES) {
+    const entry = config[name];
+    if (entry === undefined) continue;
+    if (typeof entry !== "string" || !isInside(root, path.join(root, entry))) throw invalid(`${name}은 블로그 폴더 안의 파일이어야 합니다.`);
+    files[name] = path.join(root, entry);
+  }
 
   return {
     root,
     name: path.basename(root),
     contentDir,
     contentPrefix: `${path.relative(root, contentDir).split(path.sep).join("/")}/`,
-    watchFiles,
+    files,
     commands,
     fingerprint: createHash("sha256").update(JSON.stringify(commands)).digest("hex")
   };
