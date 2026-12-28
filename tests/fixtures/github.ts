@@ -1,7 +1,7 @@
 // GitHub for tests: a bare repository, a site that shows what was deployed, and
 // the part of `gh api` that Studio uses. Run as a program, this file is `gh`.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,7 +18,6 @@ type State = {
   offline: boolean;
   deploy: boolean;
   pulls: { number: number; title: string; body: string; branch: string; head: string; state: string; merged: boolean; sha: string | null }[];
-  calls: string[];
 };
 
 const identity = { GIT_AUTHOR_NAME: "GitHub", GIT_AUTHOR_EMAIL: "gh@example.com", GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_EMAIL: "gh@example.com" };
@@ -31,10 +30,15 @@ const attempt = (task: () => string) => {
   }
 };
 
+function writeState(folder: string, state: State): void {
+  const temporary = path.join(folder, `gh.${process.pid}.tmp`);
+  writeFileSync(temporary, JSON.stringify(state));
+  renameSync(temporary, path.join(folder, "gh.json"));
+}
+
 function answer(folder: string, args: string[], input: string): { code: number; stdout: string; stderr: string } {
   const origin = path.join(folder, "origin.git");
-  const file = path.join(folder, "gh.json");
-  const state = JSON.parse(readFileSync(file, "utf8")) as State;
+  const state = JSON.parse(readFileSync(path.join(folder, "gh.json"), "utf8")) as State;
   const method = args[args.indexOf("--method") + 1];
   const [route = "", query = ""] = args.find((arg) => arg.startsWith("repos/"))!.replace(/^repos\/test\/blog/, "").split("?");
   const parameters = new URLSearchParams(query);
@@ -62,6 +66,7 @@ function answer(folder: string, args: string[], input: string): { code: number; 
       const { title, body, head: branch } = JSON.parse(input) as { title: string; body: string; head: string };
       const pull = { number: state.pulls.length + 1, title, body, branch, head: git(origin, "rev-parse", `refs/heads/${branch}`), state: "open", merged: false, sha: null };
       state.pulls.push(pull);
+      writeState(folder, state);
       return ok(show(pull));
     }
     const pull = state.pulls[Number(route.match(/^\/pulls\/(\d+)/)?.[1]) - 1];
@@ -71,14 +76,14 @@ function answer(folder: string, args: string[], input: string): { code: number; 
       if (state.refuse) return refuse(405, state.refuse);
       if (wanted.sha !== show(pull).head.sha) return refuse(409, "Head branch was modified. Review and try the merge again.");
       mergePull(origin, pull, wanted.commit_title);
+      writeState(folder, state);
       return ok({ sha: pull.sha, merged: true });
     }
     return ok(show(pull));
   };
-  const result = respond();
-  state.calls.push(`${method} ${route}`);
-  writeFileSync(file, JSON.stringify(state));
-  return result;
+  // Requests that change nothing must not write the state: the test may be changing it.
+  appendFileSync(path.join(folder, "calls.log"), `${method} ${route}\n`);
+  return respond();
 }
 
 function mergePull(origin: string, pull: State["pulls"][number], title: string): void {
@@ -97,6 +102,8 @@ export type Remote = {
   bin: string;
   state: () => State;
   change: (values: Partial<State>) => void;
+  /** Requests that `gh` received. */
+  calls: () => string;
   /** Runs Git in the blog folder. */
   git: (...args: string[]) => string;
   /** Runs Git in the repository on "GitHub". */
@@ -125,8 +132,9 @@ export async function createRemote(make: Record<string, string | Uint8Array> | (
   origin = path.join(folder, "origin.git");
   const file = path.join(folder, "gh.json");
   state = () => JSON.parse(readFileSync(file, "utf8")) as State;
-  change = (values) => writeFileSync(file, JSON.stringify({ ...state(), ...values }));
-  writeFileSync(file, JSON.stringify({ login: true, check: "success", refuse: "", offline: false, deploy: true, pulls: [], calls: [] } satisfies State));
+  change = (values) => writeState(folder, { ...state(), ...values });
+  writeFileSync(path.join(folder, "calls.log"), "");
+  writeState(folder, { login: true, check: "success", refuse: "", offline: false, deploy: true, pulls: [] });
 
   const local = (...args: string[]) => git(blog.root, ...args);
   git(folder, "init", "--quiet", "--bare", "--initial-branch=main", origin);
@@ -141,7 +149,7 @@ export async function createRemote(make: Record<string, string | Uint8Array> | (
   await writeFile(path.join(bin, "gh"), `#!/bin/sh\nFAKE_GITHUB='${folder}' exec '${process.execPath}' '${fileURLToPath(import.meta.url)}' "$@"\n`, { mode: 0o755 });
 
   return {
-    blog, bin, state, change, git: local, origin: (...args) => git(origin, ...args),
+    blog, bin, state, change, git: local, calls: () => readFileSync(path.join(folder, "calls.log"), "utf8"), origin: (...args) => git(origin, ...args),
     execute: async (args, input = "") => answer(folder, args, input),
     commit: (files) => {
       const index = { ...process.env, ...identity, GIT_INDEX_FILE: path.join(folder, "remote.index") };

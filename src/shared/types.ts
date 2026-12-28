@@ -77,9 +77,14 @@ export type StudioState = {
   preview: PreviewStatus;
   check: CheckStatus;
   publish: PublishRun[];
+  /** Number of the last event this state includes. */
+  revision: number;
 };
 
 export type Snapshot = { id: string; savedAt: string; size: number };
+
+/** Events are numbered, because a state can arrive after an event that is newer than it. */
+export type NumberedEvent = StudioEvent & { revision: number };
 
 export type StudioEvent =
   | { type: "file"; path: string; hash: string | null }

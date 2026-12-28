@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { type FSWatcher, watch } from "chokidar";
-import type { ProjectInfo, StudioEvent, StudioState } from "../shared/types.ts";
+import type { NumberedEvent, ProjectInfo, StudioEvent, StudioState } from "../shared/types.ts";
 import { CheckRunner } from "./checks.ts";
 import { StudioError } from "./errors.ts";
 import { PostStore, isPostName } from "./posts.ts";
@@ -26,7 +26,9 @@ export class Studio {
   readonly #dataDir: string;
   readonly #settings: SettingsStore;
   readonly #publishing: PublishOptions;
-  readonly #events = new EventEmitter<{ event: [StudioEvent] }>().setMaxListeners(50);
+  readonly #events = new EventEmitter<{ event: [NumberedEvent] }>().setMaxListeners(50);
+  /** Starts at the clock so that it also grows when Studio is restarted. */
+  #revision = Date.now();
   #project: Project | null = null;
   #workspace: Workspace | null = null;
   #opening: Promise<unknown> = Promise.resolve();
@@ -37,7 +39,7 @@ export class Studio {
     this.#settings = new SettingsStore(dataDir);
   }
 
-  subscribe(listener: (event: StudioEvent) => void): () => void {
+  subscribe(listener: (event: NumberedEvent) => void): () => void {
     this.#events.on("event", listener);
     return () => this.#events.off("event", listener);
   }
@@ -87,7 +89,8 @@ export class Studio {
       ...(lastProject ? { lastProject } : {}),
       preview: this.#workspace?.preview.status ?? { state: "stopped" },
       check: this.#workspace?.checks.status ?? { state: "idle", issues: [], urls: {} },
-      publish: this.#workspace?.publisher.runs ?? []
+      publish: this.#workspace?.publisher.runs ?? [],
+      revision: this.#revision
     };
   }
 
@@ -154,7 +157,7 @@ export class Studio {
   }
 
   #emit(event: StudioEvent): void {
-    this.#events.emit("event", event);
+    this.#events.emit("event", { ...event, revision: (this.#revision += 1) });
   }
 
   #exclusive<T>(task: () => Promise<T>): Promise<T> {

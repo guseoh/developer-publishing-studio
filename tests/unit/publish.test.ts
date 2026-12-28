@@ -173,7 +173,7 @@ test("다시 시작하면 이어서 기다리고, 병합은 다시 확인받는�
   const run = await review();
   await publisher.approve(run.id, run.commitMessage);
   await reaches("running", "validate");
-  await until(() => remote.state().calls.some((call) => call.includes("check-runs")));
+  await until(() => remote.calls().includes("check-runs"));
   await publisher.close();
 
   const next = await createPublisher();
@@ -253,7 +253,7 @@ test("연결이 끊기면 기다렸다가 이어서 진행한다", async () => {
   remote.change({ check: "pending" });
   const run = await review();
   await publisher.approve(run.id, run.commitMessage);
-  await until(() => remote.state().calls.some((call) => call.includes("check-runs")));
+  await until(() => remote.calls().includes("check-runs"));
   remote.change({ offline: true });
   await until(() => publisher.runs[0]?.message?.includes("다시 시도하고 있습니다"));
   remote.change({ offline: false, check: "success", deploy: false });

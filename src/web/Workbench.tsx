@@ -149,7 +149,9 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
 
   // The effects below subscribe once and read the latest state through refs.
   useEffect(() => {
+    const seen = { check: initial.revision, preview: initial.revision, publish: initial.revision };
     const stop = listen((event) => {
+      if (event.type in seen) seen[event.type as keyof typeof seen] = event.revision;
       if (event.type === "check") setCheck(event.check);
       if (event.type === "preview") {
         setPreview(event.preview);
@@ -170,9 +172,10 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       void session.current?.refresh();
       api.state().then((state) => {
         if (!state.project?.trusted) return onReload(state);
-        setCheck(state.check);
-        setPreview(state.preview);
-        setRuns(state.publish);
+        // An event that came while this answer was on its way is newer.
+        if (state.revision >= seen.check) setCheck(state.check);
+        if (state.revision >= seen.preview) setPreview(state.preview);
+        if (state.revision >= seen.publish) setRuns(state.publish);
       }, (error: Error) => setNotice(error.message));
     }, () => setOnline(false));
     const first = pathFromHash();

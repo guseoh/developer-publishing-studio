@@ -139,3 +139,31 @@ test("목록을 검색하고 초안만 볼 수 있다", async ({ desk: { page } 
   await list.getByRole("searchbox").fill("윈도우");
   await expect(list.getByRole("listitem")).toHaveCount(1);
 });
+
+test("늦게 도착한 옛 상태가 새 소식을 덮어쓰지 않는다", async ({ desk }) => {
+  const { page, blog, open } = desk;
+  await open("하나");
+  await expect(page.getByRole("button", { name: "문제 0" })).toBeVisible();
+  let answered = false;
+  let deliver = () => {};
+  const held = new Promise<void>((resolve) => (deliver = resolve));
+  let requests = 0;
+  await page.route("**/api/state", async (route) => {
+    const response = await route.fetch();
+    // The first request loads the page; the second one follows the event stream.
+    if ((requests += 1) === 2) {
+      answered = true;
+      await held;
+    }
+    await route.fulfill({ response });
+  });
+  await page.reload();
+  await expect.poll(() => answered).toBe(true);
+  await writeFile(blog.file("jpa/one.md"), post("하나", "[[없는 글]]"));
+  await expect(page.getByRole("button", { name: "문제 1" })).toBeVisible();
+  const late = page.waitForResponse("**/api/state");
+  deliver();
+  await (await late).finished();
+  await page.waitForTimeout(200);
+  await expect(page.getByRole("button", { name: "문제 1" })).toBeVisible({ timeout: 1000 });
+});

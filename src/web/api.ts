@@ -1,4 +1,4 @@
-import type { CheckStatus, Library, PostDocument, PostSummary, PreviewStatus, PublishRun, Series, Snapshot, StudioEvent, StudioState } from "../shared/types.ts";
+import type { CheckStatus, Library, PostDocument, PostSummary, PreviewStatus, PublishRun, Series, Snapshot, NumberedEvent, StudioState } from "../shared/types.ts";
 import { ConflictError } from "./document-session.ts";
 
 export class ApiError extends Error {
@@ -56,10 +56,10 @@ export const api = {
 };
 
 /** Reconnects by itself. `onOpen` runs each time, because events may have been missed. */
-export function listen(onEvent: (event: StudioEvent) => void, onOpen: () => void, onLost: () => void): () => void {
+export function listen(onEvent: (event: NumberedEvent) => void, onOpen: () => void, onLost: () => void): () => void {
   const source = new EventSource("/api/events");
   source.onopen = onOpen;
   source.onerror = onLost;
-  source.onmessage = (message: MessageEvent<string>) => onEvent(JSON.parse(message.data) as StudioEvent);
+  source.onmessage = (message: MessageEvent<string>) => onEvent(JSON.parse(message.data) as NumberedEvent);
   return () => source.close();
 }

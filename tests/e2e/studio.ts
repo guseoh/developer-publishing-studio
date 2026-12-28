@@ -19,10 +19,13 @@ async function startStudio(blog: Fixture, args: string[], env: NodeJS.ProcessEnv
     child.kill("SIGKILL");
     throw new Error(`${error.message}\n${output}`);
   });
+  let stopped = false;
   return {
     url,
     stop: async () => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (stopped) return;
+      stopped = true;
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Studio가 도중에 종료됐습니다(${child.exitCode ?? child.signalCode}).\n${output}`);
       const exited = new Promise((resolve) => child.once("exit", resolve));
       child.kill("SIGTERM");
       await exited;
