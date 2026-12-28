@@ -1,15 +1,17 @@
 import type { CheckStatus, Issue } from "../shared/types.ts";
+import { Icon } from "./Icon.tsx";
+import { explain } from "./InfoForm.tsx";
 
-type Props = { check: CheckStatus; current: string | null; onGo: (issue: Issue) => void; onFormat: () => void; onRetry: () => void };
+type Props = { check: CheckStatus; current: string | null; onGo: (issue: Issue) => void; onFormat: () => void; onRetry: () => void; onClose: () => void };
 
-export function Problems({ check, current, onGo, onFormat, onRetry }: Props) {
+export function Problems({ check, current, onGo, onFormat, onRetry, onClose }: Props) {
   const mine = check.issues.filter((issue) => issue.file === current);
   const others = check.issues.filter((issue) => issue.file !== current);
   const row = (issue: Issue, showFile: boolean) => (
     <li key={`${issue.file}:${issue.line}:${issue.rule}:${issue.message}`}>
       <button className="problem" onClick={() => onGo(issue)}>
         <span className={issue.severity === "block" ? "tag-block" : "tag-warn"}>{issue.severity === "block" ? "발행 막힘" : "확인"}</span>
-        <span>{issue.message}</span>
+        <span>{explain(issue)}</span>
         <span className="problem-place">{showFile && `${issue.file} `}{issue.line}줄</span>
       </button>
       {issue.fix === "format" && !showFile && <button onClick={onFormat}>포맷 적용</button>}
@@ -17,6 +19,7 @@ export function Problems({ check, current, onGo, onFormat, onRetry }: Props) {
   );
   return (
     <section className="problems" aria-label="문제 목록">
+      <button className="icon-button problems-close" aria-label="문제 목록 닫기" title="닫기" onClick={onClose}><Icon name="close" /></button>
       {check.state === "failed" && <div className="problems-failed" role="alert"><pre>{check.message}</pre><button onClick={onRetry}>다시 검사</button></div>}
       {mine.length > 0 && <ul>{mine.map((issue) => row(issue, false))}</ul>}
       {mine.length === 0 && check.state !== "failed" && <p className="empty">이 글에는 문제가 없습니다.</p>}

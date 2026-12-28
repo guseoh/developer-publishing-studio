@@ -14,7 +14,12 @@ const webDir = path.join(root, "dist", "web");
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { port: { type: "string" }, "no-open": { type: "boolean", default: false } }
+  options: {
+    port: { type: "string" },
+    "no-open": { type: "boolean", default: false },
+    /** Started by the Windows app, which closes the input when its window closes. */
+    app: { type: "boolean", default: false }
+  }
 });
 
 const instance = new InstanceFile(dataDirectory());
@@ -33,11 +38,14 @@ await instance.write(address);
 
 let closing = false;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.on(signal, () => {
-    if (closing) process.exit(1);
-    closing = true;
-    void Promise.allSettled([instance.remove(), studio.close(), app.close()]).then(() => process.exit(0));
-  });
+  process.on(signal, stop);
+}
+if (values.app) process.stdin.on("end", stop).resume();
+
+function stop(): void {
+  if (closing) process.exit(1);
+  closing = true;
+  void Promise.allSettled([instance.remove(), studio.close(), app.close()]).then(() => process.exit(0));
 }
 
 // The blog is opened only after the port is ours: opening it starts a dev server,

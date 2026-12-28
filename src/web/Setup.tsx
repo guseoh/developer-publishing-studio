@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import type { ProjectInfo, StudioState } from "../shared/types.ts";
 import { api } from "./api.ts";
+import { Mark } from "./Icon.tsx";
 
 export function OpenBlog({ initial, onOpened }: { initial: string; onOpened: (state: StudioState) => void }) {
   const [path, setPath] = useState(initial);
@@ -16,6 +17,7 @@ export function OpenBlog({ initial, onOpened }: { initial: string; onOpened: (st
 
   return (
     <main className="setup">
+      <Mark size={44} />
       <h1>블로그 폴더 열기</h1>
       <p>글이 들어 있는 블로그 저장소의 최상위 폴더 경로를 입력하세요. 다음부터는 자동으로 열립니다.</p>
       <form onSubmit={submit}>
@@ -42,6 +44,7 @@ export function TrustBlog({ project, onTrusted, onBack }: { project: ProjectInfo
 
   return (
     <main className="setup">
+      <Mark size={44} />
       <h1>{current.name}의 명령을 실행할까요?</h1>
       <p>Studio는 글을 검사하고 미리 보기 위해 이 폴더에 있는 프로그램을 실행합니다. 직접 만든 블로그가 맞는지 확인하세요.</p>
       <dl>

@@ -1,41 +1,76 @@
 import { useMemo, useState } from "react";
 import type { Issue, PostSummary } from "../shared/types.ts";
+import { Icon, Mark } from "./Icon.tsx";
+import { Menu, type MenuItem } from "./Menu.tsx";
 
-type Props = { posts: PostSummary[]; current: string | null; issues: Issue[]; onOpen: (path: string) => void; onNew: () => void };
+type Props = {
+  posts: PostSummary[];
+  current: string | null;
+  issues: Issue[];
+  blog: string;
+  menu: MenuItem[];
+  onOpen: (path: string) => void;
+  onNew: () => void;
+  onCollapse: () => void;
+};
 
-export function PostList({ posts, current, issues, onOpen, onNew }: Props) {
+export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, onCollapse }: Props) {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState<"all" | "draft">("all");
   const drafts = posts.filter((post) => post.draft).length;
   const blocked = useMemo(() => new Set(issues.filter((issue) => issue.severity === "block").map((issue) => issue.file)), [issues]);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = posts.filter((post) => (only === "all" || post.draft)
-    && words.every((word) => `${post.title} ${post.path} ${post.category}`.toLowerCase().includes(word)));
+  const groups = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = posts.filter((post) => (only === "all" || post.draft)
+      && words.every((word) => `${post.title} ${post.path} ${post.category}`.toLowerCase().includes(word)));
+    return groupPosts(shown);
+  }, [posts, only, query]);
 
   return (
     <nav className="posts" aria-label="글 목록">
+      <header className="posts-head">
+        <Menu label={`블로그 메뉴: ${blog}`} className="posts-blog" align="start" items={menu}><Mark size={22} /><span>{blog}</span><Icon name="chevron" /></Menu>
+        <button className="icon-button" aria-label="글 목록 접기" title="글 목록 접기 (Ctrl+Shift+A)" onClick={onCollapse}><Icon name="sidebar" /></button>
+      </header>
       <div className="posts-tools">
-        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="제목, 경로, 카테고리" aria-label="글 검색" />
-        <div className="posts-row"><div className="choice" role="group" aria-label="글 상태">
-          <button aria-pressed={only === "all"} onClick={() => setOnly("all")}>전체 {posts.length}</button>
-          <button aria-pressed={only === "draft"} onClick={() => setOnly("draft")}>초안 {drafts}</button>
-        </div><button className="new" onClick={onNew}>새 글</button></div>
+        <label className="search"><Icon name="search" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="글 찾기" aria-label="글 검색" /></label>
+        <div className="posts-row">
+          <div className="choice" role="group" aria-label="글 상태">
+            <button aria-pressed={only === "all"} onClick={() => setOnly("all")}>전체 {posts.length}</button>
+            <button aria-pressed={only === "draft"} onClick={() => setOnly("draft")}>초안 {drafts}</button>
+          </div>
+          <button className="new" onClick={onNew}><Icon name="plus" />새 글</button>
+        </div>
       </div>
-      <ul>
-        {shown.map((post) => (
-          <li key={post.path}>
-            <button className="post" aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
-              <span className="post-title">{post.title}</span>
-              <span className="post-meta">
-                {post.draft && <span className="tag-draft">초안</span>}
-                {blocked.has(post.path) && <span className="tag-block">발행 막힘</span>}
-                <span className="post-path">{post.path}</span>
-              </span>
-            </button>
-          </li>
+      <div className="posts-groups">
+        {groups.map(([name, entries]) => (
+          <section key={name}>
+            <h2>{name}</h2>
+            <ul>
+              {entries.map((post) => (
+                <li key={post.path}>
+                  <button className="post" title={post.path} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
+                    <span className="post-title">{post.title}</span>
+                    {blocked.has(post.path) && <span className="tag-block">발행 막힘</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         ))}
-      </ul>
-      {shown.length === 0 && <p className="empty">{posts.length ? "조건에 맞는 글이 없습니다." : "아직 글이 없습니다."}</p>}
+        {groups.length === 0 && <p className="empty">{posts.length ? "조건에 맞는 글이 없습니다." : "아직 글이 없습니다. 새 글을 만들어 시작하세요."}</p>}
+      </div>
     </nav>
   );
+}
+
+/** Posts being written come first, then the published ones by category. */
+function groupPosts(posts: PostSummary[]): [string, PostSummary[]][] {
+  const groups = new Map<string, PostSummary[]>();
+  for (const post of [...posts.filter((entry) => entry.draft), ...posts.filter((entry) => !entry.draft)]) {
+    const name = post.draft ? "쓰는 중" : post.category || "카테고리 없음";
+    groups.set(name, [...(groups.get(name) ?? []), post]);
+  }
+  const [writing, published] = [groups.get("쓰는 중"), [...groups].filter(([name]) => name !== "쓰는 중").sort(([a], [b]) => a.localeCompare(b, "ko"))];
+  return writing ? [["쓰는 중", writing], ...published] : published;
 }

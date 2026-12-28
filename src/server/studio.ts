@@ -108,8 +108,12 @@ export class Studio {
   async #start(project: Project): Promise<void> {
     const snapshots = new SnapshotStore(this.#dataDir, project.root);
     const posts = new PostStore(project.contentDir, snapshots);
-    const checks = new CheckRunner(project, (check) => this.#emit({ type: "check", check }));
     const preview = new Preview(project, (status) => this.#emit({ type: "preview", preview: status }));
+    const checks = new CheckRunner(project, (check) => {
+      this.#emit({ type: "check", check });
+      const { cause } = preview.status;
+      if (cause && check.state === "done" && !check.issues.some((issue) => issue.file === cause.post && issue.rule === "frontmatter")) void preview.ensure();
+    });
     const publisher = new Publisher(project, posts, this.#dataDir, (runs) => this.#emit({ type: "publish", runs }), this.#publishing);
     const watcher = watch([project.contentDir, ...Object.values(project.files)], {
       ignoreInitial: true,

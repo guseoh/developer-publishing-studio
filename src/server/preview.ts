@@ -88,7 +88,7 @@ export class Preview {
       exited = true;
       if (this.#ownedPid === child.pid) this.#ownedPid = undefined;
       if (this.status.state === "running" && this.status.owned && !this.#closed) {
-        this.#set({ state: "failed", message: `개발 서버가 종료됐습니다(코드 ${code ?? "없음"}).\n${this.#tail()}` });
+        this.#fail(`개발 서버가 종료됐습니다(코드 ${code ?? "없음"}).`);
       }
     });
 
@@ -100,7 +100,7 @@ export class Preview {
         if (owned) this.#ownedPid = server.pid;
         return this.#set({ state: "running", url: server.url, owned });
       }
-      if (exited) return this.#set({ state: "failed", message: `개발 서버가 바로 종료됐습니다.\n${this.#tail()}` });
+      if (exited) return this.#fail("개발 서버가 바로 종료됐습니다.");
       await sleep(150);
     }
     if (this.#closed) return;
@@ -143,14 +143,32 @@ export class Preview {
   }
 
   #tail(): string {
+    return this.#output().split("\n").slice(-8).join("\n");
+  }
+
+  #output(): string {
     // eslint-disable-next-line no-control-regex
-    return this.#log.join("\n").replace(/\u001b\[[0-9;]*m/g, "").trim().split("\n").slice(-8).join("\n");
+    return this.#log.join("\n").replace(/\u001b\[[0-9;]*m/g, "").trim();
+  }
+
+  #fail(message: string): void {
+    const cause = findCause(this.#output(), this.#project.contentDir);
+    this.#set({ state: "failed", message: `${message}\n${this.#tail()}`, ...(cause ? { cause } : {}) });
   }
 
   #set(status: PreviewStatus): void {
     this.status = status;
     if (!this.#closed) this.#onChange(status);
   }
+}
+
+/** Reads which post Astro refused. One post with wrong front matter, even a draft, keeps it from starting. */
+export function findCause(output: string, contentDir: string): PreviewStatus["cause"] | null {
+  const [, details = "", file] = output.match(/InvalidContentEntryDataError\][^\n]*\n([\s\S]*?)\n\s*Hint:[\s\S]*?Location:\s*(\S.*?\.md):\d+/) ?? [];
+  if (!file) return null;
+  const post = path.relative(contentDir, path.resolve(file)).split(path.sep).join("/");
+  if (post.startsWith("../")) return null;
+  return { post, fields: [...details.matchAll(/^\s+\**([\w.]+)\**:/gm)].map((match) => match[1]!) };
 }
 
 /** Accepts only a loopback URL, because it is shown in a frame inside Studio. */

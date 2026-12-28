@@ -1,23 +1,46 @@
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { Field, Library, PostSummary } from "../shared/types.ts";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { Field, Issue, Library, PostSummary } from "../shared/types.ts";
 import { fits, readInfo, type Value } from "../shared/frontmatter.ts";
 
-const LABELS: Record<string, string> = {
+export const LABELS: Record<string, string> = {
   title: "제목", description: "설명", date: "작성일", updated: "고친 날", lastVerified: "다시 확인한 날", category: "카테고리", tags: "태그",
   series: "시리즈", chapter: "읽는 순서", summary: "다루는 것", testedWith: "검증 환경", cover: "목록 썸네일", draft: "초안",
   featured: "추천 글", slug: "주소 바꾸기", aliases: "예전 주소", commentKey: "댓글 연결 키"
 };
 const HINTS: Record<string, string> = {
-  description: "이 글이 답하는 질문이나 범위를 한두 문장으로",
+  title: "제목 없음", description: "설명: 이 글이 답하는 질문이나 범위를 한두 문장으로",
   summary: "한 줄에 하나씩", aliases: "한 줄에 하나씩, /blog/…/", testedWith: "한 줄에 하나씩, Java: 21"
 };
-const FIRST = ["title", "description", "date", "category", "tags", "series", "chapter", "draft"];
+/** Written on the page like the post's own heading. */
+const HEAD = ["title", "description"];
+const FIRST = ["category", "date", "tags", "series", "chapter"];
 const NEW_SERIES = "\0new";
 
 export type Change = { key: string; value: Value; date?: boolean };
-type Props = { text: string; library: Library; posts: PostSummary[]; images: string[]; onChange: (changes: Change[]) => void; onNewSeries: () => void };
+type Props = {
+  text: string;
+  library: Library;
+  posts: PostSummary[];
+  images: string[];
+  issues: Issue[];
+  onChange: (changes: Change[]) => void;
+  onNewSeries: () => void;
+  /** Enter in the last heading line goes on to the text. */
+  onWrite: () => void;
+};
 
-export function InfoForm({ text, library, posts, images, onChange, onNewSeries }: Props) {
+/** Names the entry the way the form does. The blog's own wording is kept for everything else. */
+export function explain(issue: Issue): string {
+  const field = issue.message.match(/^frontmatter에 `(\w+)`가 필요합니다\.$/)?.[1];
+  return field ? `발행하려면 필요한 항목이 비어 있습니다: ${LABELS[field] ?? field}` : issue.message;
+}
+
+/** Whether the form can show this post, so that its front matter need not be read as text. */
+export function isEditable(text: string, library: Library): boolean {
+  return library.fields.length > 0 && !readInfo(text).locked;
+}
+
+export function InfoForm({ text, library, posts, images, issues, onChange, onNewSeries, onWrite }: Props) {
   const info = useMemo(() => readInfo(text), [text]);
   const categories = useMemo(() => mostUsed(posts.map((post) => post.category)), [posts]);
   const tags = useMemo(() => {
@@ -26,13 +49,14 @@ export function InfoForm({ text, library, posts, images, onChange, onNewSeries }
     return [...names, ...mostUsed(posts.flatMap((post) => post.tags)).filter((name) => !known.has(name.toLowerCase()))];
   }, [library.tags, posts]);
 
-  if (info.locked) return <section className="info" aria-label="글 정보"><p className="empty">{info.locked}</p></section>;
-  if (!library.fields.length) return <section className="info" aria-label="글 정보"><p className="empty">블로그 개발 서버가 시작되면 글 정보 항목이 나타납니다. 그동안은 원문에서 고칠 수 있습니다.</p></section>;
+  if (info.locked) return <section className="info" aria-label="글 정보"><p className="info-note">{info.locked}</p></section>;
+  if (!library.fields.length) return <section className="info" aria-label="글 정보"><p className="info-note">블로그 개발 서버가 시작되면 제목과 글 정보를 여기서 고칠 수 있습니다. 그동안은 아래 원문에서 고쳐 주세요.</p></section>;
 
   const chooseSeries = (id: string) => {
     if (id === NEW_SERIES) return onNewSeries();
     onChange(seriesChanges(id, posts));
   };
+  const focusDescription = (event: KeyboardEvent<HTMLElement>) => event.currentTarget.closest("section")?.querySelector<HTMLElement>("[data-field=description] textarea")?.focus();
   const control = (field: Field): ReactNode => {
     const value = info.values[field.name];
     const label = LABELS[field.name] ?? field.name;
@@ -64,7 +88,7 @@ export function InfoForm({ text, library, posts, images, onChange, onNewSeries }
           set(items.length ? Object.fromEntries(items.map((match) => [match[1]!, match[2]!])) : undefined);
         }} />;
         case "text": return <Draft
-          id={id} value={String(value ?? "")} hint={HINTS[field.name]} wrap={field.name === "description"}
+          id={id} value={String(value ?? "")} hint={HINTS[field.name]} wrap={HEAD.includes(field.name)} onEnter={field.name === "title" ? focusDescription : onWrite}
           options={field.name === "category" ? categories : field.name === "cover" ? images : undefined}
           onCommit={(next) => set(next || undefined)}
         />;
@@ -72,11 +96,15 @@ export function InfoForm({ text, library, posts, images, onChange, onNewSeries }
     }}</Row>;
   };
 
-  const first = FIRST.flatMap((name) => library.fields.filter((field) => field.name === name));
-  const rest = library.fields.filter((field) => !FIRST.includes(field.name));
-  const used = rest.filter((field) => info.values[field.name] !== undefined).length;
+  const named = (names: string[]) => names.flatMap((name) => library.fields.filter((field) => field.name === name));
+  // The reading order only means something inside a series.
+  const first = named(FIRST).filter((field) => field.name !== "chapter" || info.values.series || info.values.chapter !== undefined);
+  const rest = library.fields.filter((field) => ![...HEAD, ...FIRST].includes(field.name));
+  const used = rest.filter((field) => field.name !== "draft" && info.values[field.name] !== undefined).length;
   return (
     <section className="info" aria-label="글 정보">
+      <div className="info-head">{named(HEAD).map(control)}</div>
+      {issues.map((issue) => <p key={issue.message} className="info-issue">{explain(issue)}</p>)}
       <div className="info-fields">{first.map(control)}</div>
       {rest.length > 0 && (
         <details>
@@ -105,13 +133,13 @@ function Row({ name, label, children }: { name: string; label: string; children:
   return <div className="info-row" data-field={name}><label htmlFor={id}>{label}</label>{children(id)}</div>;
 }
 
-type DraftProps = { id: string; value: string; onCommit: (value: string) => void; type?: string; hint?: string; options?: string[]; lines?: number; wrap?: boolean };
+type DraftProps = { id: string; value: string; onCommit: (value: string) => void; type?: string; hint?: string; options?: string[]; lines?: number; wrap?: boolean; onEnter?: (event: KeyboardEvent<HTMLElement>) => void };
 
 /**
  * Keeps what is being typed, such as a trailing space, while the post gets the
  * finished value. Half-typed Hangul syllables are not written to the post.
  */
-function Draft({ id, value, onCommit, type = "text", hint, options, lines, wrap = false }: DraftProps) {
+function Draft({ id, value, onCommit, type = "text", hint, options, lines, wrap = false, onEnter }: DraftProps) {
   const [draft, setDraft] = useState(value);
   const sent = useRef(value);
   useEffect(() => {
@@ -134,7 +162,14 @@ function Draft({ id, value, onCommit, type = "text", hint, options, lines, wrap 
     onCompositionEnd: (event: { currentTarget: { value: string } }) => commit(event.currentTarget.value),
     onBlur: () => setDraft((current) => (lines ? value : current.trim()))
   };
-  if (lines || wrap) return <textarea rows={lines ?? 2} {...shared} />;
+  if (lines) return <textarea rows={lines} {...shared} />;
+  if (wrap) {
+    return <textarea rows={1} {...shared} onKeyDown={(event) => {
+      if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      onEnter?.(event);
+    }} />;
+  }
   return <>
     <input type={type} {...(type === "number" ? { min: 1 } : {})} {...(options ? { list: `${id}-options` } : {})} autoComplete="off" {...shared} />
     {options && <datalist id={`${id}-options`}>{options.map((option) => <option key={option} value={option} />)}</datalist>}
