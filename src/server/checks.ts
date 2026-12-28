@@ -1,4 +1,5 @@
 import type { CheckStatus, Issue } from "../shared/types.ts";
+import { lastLines } from "./process.ts";
 import { PROTOCOL, type Project, runCommand } from "./project.ts";
 
 /** Runs the blog's own check command and keeps the latest result. */
@@ -86,8 +87,4 @@ export function parseCheckOutput(stdout: string, contentPrefix: string): Pick<Ch
     ...(issue.fix ? { fix: String(issue.fix) } : {})
   }));
   return { issues, urls };
-}
-
-function lastLines(text: string): string {
-  return text.trim().split("\n").slice(-6).join("\n").slice(-600);
 }

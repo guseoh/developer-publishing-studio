@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createApp } from "./app.ts";
 import { dataDirectory } from "./files.ts";
+import { InstanceFile } from "./instance.ts";
 import { Studio } from "./studio.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -16,17 +17,26 @@ const { values, positionals } = parseArgs({
   options: { port: { type: "string" }, "no-open": { type: "boolean", default: false } }
 });
 
+const instance = new InstanceFile(dataDirectory());
+const running = values.port ? null : await instance.running(positionals[0]);
+if (running) {
+  console.log(`이미 실행 중인 Studio를 엽니다.\n  ${running}`);
+  if (!values["no-open"]) openBrowser(running);
+  process.exit(0);
+}
+
 await buildWebIfNeeded();
 
-const studio = new Studio(dataDirectory());
+const studio = new Studio(dataDirectory(), process.env.STUDIO_POLL_MS ? { poll: Number(process.env.STUDIO_POLL_MS) } : {});
 const { app, address } = await listen();
+await instance.write(address);
 
 let closing = false;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
     if (closing) process.exit(1);
     closing = true;
-    void Promise.allSettled([studio.close(), app.close()]).then(() => process.exit(0));
+    void Promise.allSettled([instance.remove(), studio.close(), app.close()]).then(() => process.exit(0));
   });
 }
 

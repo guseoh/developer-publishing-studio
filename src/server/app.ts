@@ -2,8 +2,12 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { StudioError } from "./errors.ts";
+import { saveImage } from "./images.ts";
+import { addSeries, createPost, readLibrary } from "./library.ts";
 import { runCommand } from "./project.ts";
 import type { Studio } from "./studio.ts";
+
+const MAX_IMAGE = 25 * 1024 * 1024;
 
 type Options = { studio: Studio; port: number; webDir: string; token?: string };
 
@@ -25,7 +29,7 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
     if (origin !== undefined && !origins.includes(origin)) throw new StudioError(403, "origin", "다른 사이트에서 보낸 요청입니다.");
 
     reply.headers({
-      "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
       "Cross-Origin-Resource-Policy": "same-origin"
@@ -49,6 +53,7 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
       return reply.status(error.status).send({ code: error.code, message: error.message, ...error.detail });
     }
     const status = error.statusCode ?? 500;
+    if (status === 413) return reply.status(413).send({ code: "too-large", message: `파일이 너무 큽니다. 이미지는 ${MAX_IMAGE / 1024 / 1024}MB까지 넣을 수 있습니다.` });
     if (status >= 500) console.error(error);
     return reply.status(status).send({ code: "error", message: status >= 500 ? `처리하지 못했습니다: ${error.message}` : "요청 형식이 올바르지 않습니다." });
   });
@@ -65,7 +70,26 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
     return studio.state();
   });
 
+  app.get("/api/library", () => readLibrary(studio.workspace.project));
+
   app.get("/api/posts", () => studio.workspace.posts.list());
+
+  app.post<{ Body: { path: string; title: string; category: string } }>("/api/posts", {
+    schema: body({ path: text(300), title: text(300), category: text(100) })
+  }, (request) => createPost(studio.workspace.project, request.body));
+
+  app.post<{ Body: { id: string; title: string; description: string } }>("/api/series", {
+    schema: body({ id: text(100), title: text(200), description: text(500) })
+  }, (request) => addSeries(studio.workspace.project, request.body));
+
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: MAX_IMAGE }, (_request, bytes, done) => done(null, bytes));
+  app.post<{ Params: { "*": string }; Querystring: { name: string }; Body: Buffer }>("/api/images/*", {
+    bodyLimit: MAX_IMAGE,
+    schema: { querystring: { type: "object", required: ["name"], properties: { name: text(200) } } }
+  }, async (request) => {
+    if (!Buffer.isBuffer(request.body)) throw new StudioError(415, "image", "이미지 파일만 넣을 수 있습니다.");
+    return saveImage(await studio.workspace.posts.directory(request.params["*"]), request.query.name, request.body);
+  });
 
   app.get<{ Params: { "*": string } }>("/api/posts/*", (request) => studio.workspace.posts.read(request.params["*"]));
 
@@ -95,9 +119,29 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
     return studio.workspace.checks.status;
   });
 
+  app.post<{ Body: { post: string } }>("/api/publish", { schema: body({ post: text(300) }) }, (request) => studio.workspace.publisher.prepare(request.body.post));
+
+  app.post<{ Params: { id: string }; Body: { message: string } }>("/api/publish/:id/approve", { schema: body({ message: text(2000) }) },
+    (request) => studio.workspace.publisher.approve(request.params.id, request.body.message));
+
+  app.post<{ Params: { id: string } }>("/api/publish/:id/resume", async (request) => studio.workspace.publisher.resume(request.params.id));
+
+  app.post<{ Params: { id: string } }>("/api/publish/:id/cancel", async (request) => {
+    await studio.workspace.publisher.cancel(request.params.id);
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/publish/:id/comparison", (request) => studio.workspace.publisher.comparison(request.params.id));
+
   app.post("/api/preview", async () => {
     await studio.workspace.preview.ensure();
     return studio.workspace.preview.status;
+  });
+
+  app.get<{ Params: { "*": string } }>("/api/preview/*", async (request) => {
+    const { checks, preview } = studio.workspace;
+    const page = checks.status.urls[request.params["*"]];
+    return { ready: page !== undefined && await preview.ready(page) };
   });
 
   app.get("/api/events", (request, reply) => {

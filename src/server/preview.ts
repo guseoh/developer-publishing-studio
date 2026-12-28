@@ -35,6 +35,28 @@ export class Preview {
     return this.#starting;
   }
 
+  /**
+   * Waits until the dev server can show a page. Astro notices a new post after a
+   * moment, and an error page shown before that would stay on screen. The first
+   * page after a fresh install takes several seconds, without any answer.
+   */
+  async ready(page: string, { silent = 30_000, failing = 5_000 } = {}): Promise<boolean> {
+    const end = Date.now() + silent;
+    let failingUntil = Infinity;
+    while (this.status.state === "running" && !this.#closed) {
+      const left = end - Date.now();
+      if (left <= 0 || Date.now() > failingUntil) break;
+      const ok = await fetch(`${this.status.url}${page}`, { signal: AbortSignal.timeout(left) }).then(async (response) => {
+        await response.body?.cancel();
+        return response.ok;
+      }, () => null);
+      if (ok) return true;
+      if (ok === false) failingUntil = Math.min(failingUntil, Date.now() + failing);
+      await sleep(150);
+    }
+    return false;
+  }
+
   /** Stops only a server that Studio started. */
   close(): void {
     this.#closed = true;

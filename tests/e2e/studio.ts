@@ -1,14 +1,16 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { test as base, expect, type Page } from "@playwright/test";
+import path from "node:path";
 import { createBlog, type Fixture, post, until } from "../fixtures/blog.ts";
+import { createRemote, type Remote } from "../fixtures/github.ts";
 
 export { expect, post };
 
 type Running = { url: string; stop: () => Promise<void> };
 
-async function startStudio(blog: Fixture, args: string[]): Promise<Running> {
+async function startStudio(blog: Fixture, args: string[], env: NodeJS.ProcessEnv = {}): Promise<Running> {
   const child: ChildProcess = spawn(process.execPath, ["src/server/main.ts", "--no-open", ...args], {
-    env: { ...process.env, STUDIO_DATA_DIR: blog.data }, stdio: ["ignore", "pipe", "pipe"]
+    env: { ...process.env, STUDIO_DATA_DIR: blog.data, ...env }, stdio: ["ignore", "pipe", "pipe"]
   });
   let output = "";
   child.stdout?.on("data", (chunk: Buffer) => (output += chunk));
@@ -17,10 +19,13 @@ async function startStudio(blog: Fixture, args: string[]): Promise<Running> {
     child.kill("SIGKILL");
     throw new Error(`${error.message}\n${output}`);
   });
+  let stopped = false;
   return {
     url,
     stop: async () => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (stopped) return;
+      stopped = true;
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Studio가 도중에 종료됐습니다(${child.exitCode ?? child.signalCode}).\n${output}`);
       const exited = new Promise((resolve) => child.once("exit", resolve));
       child.kill("SIGTERM");
       await exited;
@@ -36,13 +41,23 @@ type Desk = {
   type: (text: string) => Promise<void>;
 };
 
-export const test = base.extend<{ blog: Fixture; bare: Running; desk: Desk }>({
-  blog: async ({}, use) => {
-    const blog = await createBlog({
-      "jpa/one.md": post("하나"),
-      "jpa/crlf.md": post("윈도우 글").replaceAll("\n", "\r\n"),
-      "security/two.md": post("둘", "두 번째 본문", "draft: true\n")
-    });
+const posts = {
+  "jpa/one.md": post("하나"),
+  "jpa/crlf.md": post("윈도우 글").replaceAll("\n", "\r\n"),
+  "security/two.md": post("둘", "두 번째 본문", "draft: true\n")
+};
+
+export const test = base.extend<{ onGitHub: boolean; remote: Remote | null; blog: Fixture; bare: Running; desk: Desk }>({
+  /** Set with `test.use` when the test publishes. */
+  onGitHub: [false, { option: true }],
+  remote: async ({ onGitHub }, use) => {
+    const remote = onGitHub ? await createRemote(posts) : null;
+    await use(remote);
+    await remote?.remove();
+  },
+  blog: async ({ remote }, use) => {
+    if (remote) return use(remote.blog);
+    const blog = await createBlog(posts);
     await use(blog);
     await blog.remove();
   },
@@ -52,8 +67,9 @@ export const test = base.extend<{ blog: Fixture; bare: Running; desk: Desk }>({
     await use(studio);
     await studio.stop();
   },
-  desk: async ({ page, blog }, use) => {
-    const studio = await startStudio(blog, [blog.root]);
+  desk: async ({ page, blog, remote }, use) => {
+    const env = remote ? { PATH: `${remote.bin}${path.delimiter}${process.env.PATH}`, STUDIO_POLL_MS: "100" } : {};
+    const studio = await startStudio(blog, [blog.root], env);
     await page.goto(studio.url);
     await page.getByRole("button", { name: "허용하고 열기" }).click();
     await use({

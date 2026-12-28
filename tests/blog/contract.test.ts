@@ -1,17 +1,25 @@
 // Runs against a real checkout of the blog: BLOG_DIR=../guseoh.github.io npm run test:blog
 // The checkout is only read. Files are changed in a temporary copy of its posts.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { snippet } from "@codemirror/autocomplete";
+import { EditorState, type Transaction } from "@codemirror/state";
 import type { PreviewStatus } from "../../src/shared/types.ts";
 import { parseCheckOutput } from "../../src/server/checks.ts";
 import { PostStore } from "../../src/server/posts.ts";
+import { GitHub } from "../../src/server/github.ts";
 import { Preview } from "../../src/server/preview.ts";
 import { loadProject, runCommand } from "../../src/server/project.ts";
+import { Publisher } from "../../src/server/publish.ts";
+import { createPost, readLibrary } from "../../src/server/library.ts";
 import { SnapshotStore } from "../../src/server/snapshots.ts";
+import { fits, readInfo, setField } from "../../src/shared/frontmatter.ts";
+import { toTemplate } from "../../src/web/snippets.ts";
 import { until } from "../fixtures/blog.ts";
+import { createRemote } from "../fixtures/github.ts";
 
 const project = await loadProject(process.env.BLOG_DIR ?? "../guseoh.github.io");
 const temporary = await realpath(await mkdtemp(path.join(tmpdir(), "studio-blog-")));
@@ -62,6 +70,46 @@ test("format 명령은 이미 정리된 글을 바꾸지 않는다", async () =>
   }
 });
 
+test("블로그의 스니펫을 모두 쓸 수 있다", async () => {
+  const { snippets, warnings } = await readLibrary(project);
+  assert.ok(snippets.length > 0);
+  assert.deepEqual(snippets.filter((entry) => !toTemplate(entry.body)).map((entry) => entry.name), []);
+  assert.deepEqual(warnings, []);
+
+  // The same text VS Code inserts: first choice, default value, today's date.
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const now = new Date();
+  for (const { name, body } of snippets) {
+    const expected = body
+      .replace("${CURRENT_YEAR}", String(now.getFullYear())).replace("${CURRENT_MONTH}", pad(now.getMonth() + 1)).replace("${CURRENT_DATE}", pad(now.getDate()))
+      .replace(/\$\{\d+\|([^,|]*)[^|]*\|\}/g, "$1").replace(/\$\{\d+:([^}]*)\}/g, "$1").replace(/\$\{\d+\}/g, "");
+    let state = EditorState.create();
+    const view = { get state() { return state; }, dispatch: (transaction: Transaction) => { state = transaction.state; } };
+    snippet(toTemplate(body, now)!.text)(view as never, null, 0, 0);
+    assert.equal(state.doc.toString(), expected, name);
+  }
+});
+
+test("글 정보의 어떤 항목을 고쳐도 다른 줄은 그대로다", async () => {
+  for (const { path: post } of list) {
+    const { source } = await posts.read(post);
+    const { values, locked } = readInfo(source);
+    assert.equal(locked, undefined, post);
+    for (const [key, value] of Object.entries(values)) {
+      assert.equal(setField(source, key, value as never, { date: fits(value, "date") && typeof value === "string" }), source, `${post} ${key}`);
+      if (typeof value !== "string" || fits(value, "date")) continue;
+      const before = source.split("\n");
+      const after = setField(source, key, `${value} 고침`).split("\n");
+      assert.equal(after.length, before.length, `${post} ${key}`);
+      assert.deepEqual(after.filter((line, index) => line !== before[index]).length, 1, `${post} ${key}`);
+    }
+    const tags = values.tags as string[];
+    const added = setField(source, "tags", [...tags, "새 태그"]);
+    assert.deepEqual(added.split("\n").filter((line) => !source.split("\n").includes(line)).map((line) => line.trim()), ["- 새 태그"], post);
+    assert.equal(setField(added, "tags", tags), source, post);
+  }
+});
+
 test("실제 개발 서버에서 글이 열린다", async () => {
   const states: PreviewStatus[] = [];
   const preview = new Preview(project, (status) => states.push(status));
@@ -75,7 +123,61 @@ test("실제 개발 서버에서 글이 열린다", async () => {
     const response = await fetch(`${url}${urls[post.path]}`);
     assert.equal(response.status, 200);
     assert.ok((await response.text()).includes("<article"));
+    // The dev server has written the schema by now, and the form depends on it.
+    const { fields } = await readLibrary(project);
+    for (const name of ["title:text", "description:text", "date:date", "category:text", "tags:list", "series:text", "chapter:number", "testedWith:map", "draft:boolean"]) {
+      assert.ok(fields.some((field) => `${field.name}:${field.kind}` === name), name);
+    }
   } finally {
     preview.close();
+  }
+});
+
+test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
+  const remote = await createRemote(async (deployMeta) => {
+    const base = path.join(temporary, "publish");
+    const root = path.join(base, "blog");
+    const skipped = new Set([".git", "node_modules", "dist", ".astro"]);
+    await cp(project.root, root, { recursive: true, filter: (source) => !skipped.has(path.relative(project.root, source)) });
+    await symlink(path.join(project.root, "node_modules"), path.join(root, "node_modules"), "junction");
+    const config = path.join(root, "studio.config.json");
+    await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(config, "utf8")) as object, deployMeta }));
+    const folder = path.join(root, path.relative(project.root, project.contentDir));
+    return { root, content: folder, data: path.join(base, "data"), file: (name) => path.join(folder, name), remove: async () => undefined };
+  });
+  const copy = await loadProject(remote.blog.root);
+  const store = new PostStore(copy.contentDir, new SnapshotStore(remote.blog.data, copy.root));
+  const publisher = new Publisher(copy, store, remote.blog.data, () => undefined, { poll: 50, github: (name) => new GitHub(name, remote.execute) });
+  const settles = () => until(() => {
+    const run = publisher.runs[0];
+    return run && run.state !== "running" ? run : null;
+  }, "발행이 멈췄습니다.", 150_000);
+  try {
+    const packages = (await readdir(path.join(project.root, "node_modules"))).length;
+    const created = await createPost(copy, { path: "jpa/studio-publish", title: "발행 확인", category: "JPA" });
+    const file = remote.blog.file(created.path);
+    const draft = (await readFile(file, "utf8")).replace(/^description:.*$/m, 'description: "발행을 확인하는 글"').replace(/(\n---\r?\n)[\s\S]*$/, "$1\n## 확인\n\n본문입니다.\n");
+    await writeFile(file, `${draft}\n[[없는 글]]\n`);
+    await publisher.prepare(created.path);
+    const stopped = await settles();
+    assert.deepEqual([stopped.state, stopped.step], ["failed", "check"], stopped.message);
+    const line = (await store.read(created.path)).source.split("\n").indexOf("[[없는 글]]") + 1;
+    assert.ok(stopped.issues?.some((issue) => issue.line === line), JSON.stringify(stopped.issues));
+
+    await writeFile(file, draft);
+    await publisher.prepare(created.path);
+    const run = await settles();
+    assert.equal(run.state, "review", `${run.message}\n${run.log ?? ""}${JSON.stringify(run.issues)}`);
+    await publisher.approve(run.id, run.commitMessage);
+    const done = await settles();
+    assert.equal(done.state, "done", done.message);
+    assert.deepEqual(done.notes, []);
+    assert.match(done.url ?? "", /\/blog\/jpa\/studio-publish\/$/);
+    assert.doesNotMatch(await readFile(file, "utf8"), /draft/);
+    assert.equal(remote.git("status", "--short"), "");
+    assert.equal((await readdir(path.join(project.root, "node_modules"))).length, packages);
+  } finally {
+    await publisher.close();
+    await remote.remove();
   }
 });

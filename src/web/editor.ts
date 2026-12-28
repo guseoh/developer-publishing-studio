@@ -1,13 +1,16 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@codemirror/commands";
+import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { yamlFrontmatter } from "@codemirror/lang-yaml";
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, EditorState, type Extension, Transaction } from "@codemirror/state";
+import { Annotation, EditorSelection, EditorState, type Extension, Prec, Transaction } from "@codemirror/state";
 import { Decoration, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, MatchDecorator, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import type { Issue } from "../shared/types.ts";
+import { assist, contextAt, type Suggestions } from "./assist.ts";
+import { emphasize, leaveQuote, nestingWidth, placeImage, type Plan, quote, type Range, wrap } from "./edits.ts";
+import type { CommandId } from "./shortcuts.ts";
 
 /** Marks a change that came from the disk, not from typing. */
 const fromDisk = Annotation.define<boolean>();
@@ -61,12 +64,19 @@ const theme = EditorView.theme({
   ".cm-button": { backgroundImage: "none", backgroundColor: "var(--surface-2)", border: "1px solid var(--control-border)", borderRadius: "5px", color: "var(--ink)", fontSize: "13px" },
   ".cm-searchMatch": { backgroundColor: "var(--search)" },
   ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "var(--search-active)" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { maxHeight: "300px", minWidth: "260px", fontFamily: "var(--font-ui)" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", gap: "12px", alignItems: "baseline", padding: "4px 10px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent-soft)", color: "var(--heading)" },
+  ".cm-completionLabel": { overflow: "hidden", textOverflow: "ellipsis" },
+  ".cm-completionMatchedText": { textDecoration: "none", color: "var(--accent-strong)", fontWeight: "650" },
+  ".cm-completionDetail": { flex: "1", marginLeft: "0", overflow: "hidden", color: "var(--muted)", fontStyle: "normal", textAlign: "right", textOverflow: "ellipsis" },
+  ".cm-snippetField": { backgroundColor: "var(--accent-soft)" },
   ".cm-tooltip": { backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "6px", color: "var(--ink)", fontSize: "13px" }
 });
 
 const phrases = EditorState.phrases.of({
   Find: "찾기", Replace: "바꾸기", next: "다음", previous: "이전", all: "모두 선택", "match case": "대소문자", regexp: "정규식", "by word": "단어 단위",
-  replace: "바꾸기", "replace all": "모두 바꾸기", close: "닫기", "current match": "현재 결과", "on line": "줄", "replaced $ matches": "$개를 바꿨습니다"
+  replace: "바꾸기", "replace all": "모두 바꾸기", close: "닫기", "current match": "현재 결과", "on line": "줄", "replaced $ matches": "$개를 바꿨습니다", Completions: "제안"
 });
 
 /** Settings shared by the editor and the read-only comparison view. */
@@ -75,19 +85,74 @@ export const baseExtensions: Extension = [
   syntaxHighlighting(highlight), blogSyntaxPlugin, theme, EditorView.lineWrapping, lineNumbers(), phrases
 ];
 
+type Hooks = {
+  onEdit: (text: string) => void;
+  onFiles: (files: File[]) => void;
+  suggestions: () => Suggestions;
+};
+
+const EDITS: Partial<Record<CommandId, (text: string, selections: Range[]) => Plan>> = {
+  bold: (text, selections) => emphasize(text, selections, "**"),
+  italic: (text, selections) => emphasize(text, selections, "*"),
+  inline: (text, selections) => wrap(text, selections, "inline"),
+  codeblock: (text, selections) => wrap(text, selections, "codeblock"),
+  details: (text, selections) => wrap(text, selections, "details"),
+  quote: (text, selections) => quote(text, selections),
+  unquote: (text, selections) => quote(text, selections, true)
+};
+
+/** Enter on an empty quote line leaves the quote. */
+function endQuote(view: EditorView): boolean {
+  const { main, ranges } = view.state.selection;
+  const line = view.state.doc.lineAt(main.head);
+  const insert = ranges.length === 1 && main.empty && main.head === line.to ? leaveQuote(line.text) : null;
+  if (insert === null || contextAt(view.state, main.head) !== "text") return false;
+  view.dispatch({ changes: { from: line.from, to: line.to, insert }, selection: { anchor: line.from + insert.length }, scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
+/** Tab indents a list item far enough to belong to the item above it. */
+function indentItem(view: EditorView): boolean {
+  const { state } = view;
+  const { main } = state.selection;
+  const line = state.doc.lineAt(main.head);
+  const width = nestingWidth(line.text, line.number > 1 ? state.doc.line(line.number - 1).text : undefined);
+  if (state.selection.ranges.length > 1 || state.doc.lineAt(main.anchor).number !== line.number || width === 2) return indentMore(view);
+  view.dispatch({ changes: { from: line.from, insert: " ".repeat(width) }, userEvent: "input.indent" });
+  return true;
+}
+
 export class MarkdownEditor {
   readonly view: EditorView;
 
-  constructor(parent: HTMLElement, source: string, onEdit: (text: string) => void) {
+  constructor(parent: HTMLElement, source: string, { onEdit, onFiles, suggestions }: Hooks) {
     this.view = new EditorView({
       parent,
       state: EditorState.create({
         doc: source,
         extensions: [
           baseExtensions, history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
-          highlightSelectionMatches(), search({ top: true }), lintGutter(),
-          keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
-          EditorView.contentAttributes.of({ "aria-label": "Markdown 원문", spellcheck: "false" }),
+          highlightSelectionMatches(), search({ top: true }), lintGutter(), indentUnit.of("  "), assist(suggestions),
+          Prec.highest(keymap.of([{ key: "Enter", run: endQuote }])),
+          keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, { key: "Tab", run: indentItem, shift: indentLess }]),
+          EditorView.domEventHandlers({
+            paste: (event) => {
+              const files = [...(event.clipboardData?.files ?? [])];
+              // Text copied from an office program also carries a picture of itself.
+              if (!files.length || event.clipboardData?.getData("text/plain")) return false;
+              onFiles(files);
+              return true;
+            },
+            drop: (event, view) => {
+              const files = [...(event.dataTransfer?.files ?? [])];
+              if (!files.length) return false;
+              const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+              if (pos !== null) view.dispatch({ selection: { anchor: pos } });
+              onFiles(files);
+              return true;
+            }
+          }),
+          EditorView.contentAttributes.of({ "aria-label": "Markdown 원문", spellcheck: "false", tabindex: "0" }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((entry) => entry.annotation(fromDisk))) onEdit(update.state.doc.toString());
           })
@@ -100,9 +165,55 @@ export class MarkdownEditor {
     return this.view.composing;
   }
 
+  get text(): string {
+    return this.view.state.doc.toString();
+  }
+
+  get line(): number {
+    return this.view.state.doc.lineAt(this.view.state.selection.main.head).number;
+  }
+
+  /** Runs an editing command. Throws an explanation when it does not fit the selection. */
+  run(id: CommandId): void {
+    const { view } = this;
+    if (id === "up" || id === "down") {
+      view.scrollDOM.scrollBy({ top: view.defaultLineHeight * (id === "up" ? -1 : 1) });
+      return;
+    }
+    const edit = EDITS[id];
+    if (!edit) return;
+    if (view.composing) {
+      // A Hangul syllable is still being typed. Leaving the field completes it.
+      view.contentDOM.blur();
+      view.focus();
+      setTimeout(() => this.run(id), 50);
+      return;
+    }
+    const plan = edit(this.text, view.state.selection.ranges.map(({ anchor, head }) => ({ anchor, head })));
+    view.dispatch({
+      changes: plan.edits,
+      selection: EditorSelection.create(plan.selections.map(({ anchor, head }) => EditorSelection.range(anchor, head)), view.state.selection.mainIndex),
+      scrollIntoView: true,
+      userEvent: "input"
+    });
+  }
+
+  /** Writes an image at the cursor in the syntax that fits the place. */
+  insertImage(name: string, alt: string): void {
+    const { state } = this.view;
+    const { from, to } = state.selection.main;
+    const before = state.sliceDoc(state.doc.lineAt(from).from, from);
+    const after = state.sliceDoc(to, state.doc.lineAt(to).to);
+    const text = contextAt(state, from) === "image-grid"
+      ? `![[${name}|${alt.replace(/[|\]]/g, " ")}]]`
+      : placeImage(`![${alt.replace(/[[\]\\]/g, "\\$&")}](${name})`, before, after);
+    this.view.dispatch(state.replaceSelection(text), { scrollIntoView: true, userEvent: "input" });
+    this.view.focus();
+  }
+
   /** Replaces only the part that differs, so the cursor and scroll position stay. */
   replace(source: string, { edit = false } = {}): void {
-    const current = this.view.state.doc.toString();
+    const current = this.text;
     if (current === source) return;
     let from = 0;
     const shortest = Math.min(current.length, source.length);
@@ -115,11 +226,20 @@ export class MarkdownEditor {
     });
   }
 
+  /** Gives the editor the focus with the cursor where it was. The browser alone would put it at the start. */
+  focus(): void {
+    const { anchor, head } = this.view.state.selection.main;
+    this.view.contentDOM.focus({ preventScroll: true });
+    const [from, to] = [this.view.domAtPos(anchor), this.view.domAtPos(head)];
+    getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
+  }
+
   goToLine(number: number): void {
     const { doc } = this.view.state;
     const line = doc.line(Math.min(Math.max(1, number), doc.lines));
-    this.view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 60 }) });
+    // Focus first: after a dialog, the browser puts the cursor at the start of the text.
     this.view.focus();
+    this.view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 60 }) });
   }
 
   showIssues(issues: Issue[]): void {

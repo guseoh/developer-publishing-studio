@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { FastifyInstance } from "fastify";
-import type { StudioEvent, StudioState } from "../../src/shared/types.ts";
+import type { Library, StudioEvent, StudioState } from "../../src/shared/types.ts";
 import { createApp } from "../../src/server/app.ts";
 import { parseCheckOutput } from "../../src/server/checks.ts";
-import { parseDevFile } from "../../src/server/preview.ts";
+import { parseDevFile, Preview } from "../../src/server/preview.ts";
+import { loadProject } from "../../src/server/project.ts";
 import { Studio } from "../../src/server/studio.ts";
 import { createBlog, type Fixture, post, until } from "../fixtures/blog.ts";
 
@@ -67,7 +70,7 @@ test("허용하기 전에는 블로그의 명령을 실행하지 않는다", asy
   await writeFile(path.join(blog.root, "check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync("ran", "");`);
   const state = (await call("/api/project", { method: "POST", body: { path: blog.root } })).json<StudioState>();
   assert.equal(state.project?.trusted, false);
-  assert.deepEqual(state.project?.commands, ["node check.mjs", "node format.mjs", "node new.mjs", "astro dev"]);
+  assert.deepEqual(state.project?.commands, ["node check.mjs", "node format.mjs", "node new.mjs", "node verify.mjs", "astro dev"]);
   assert.equal((await call("/api/posts")).statusCode, 403);
   await new Promise((resolve) => setTimeout(resolve, 400));
   await assert.rejects(readFile(path.join(blog.root, "ran")));
@@ -188,4 +191,97 @@ test("포맷은 저장하지 않은 내용에 적용한다", async () => {
   await openAndTrust();
   const response = await call("/api/format", { method: "POST", body: { source: "가\n\n\n\n나\n" } });
   assert.deepEqual(response.json(), { source: "가\n\n나\n" });
+});
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const upload = (target: string, name: string, bytes: Buffer) => app.inject({
+  method: "POST", url: `/api/images/${target}?name=${encodeURIComponent(name)}`, payload: bytes,
+  headers: { host: `127.0.0.1:${port}`, cookie: `studio_${port}=secret`, origin, "content-type": "application/octet-stream" }
+});
+
+test("블로그의 스니펫, 글 정보 항목, 시리즈, 태그, 이미지를 읽는다", async () => {
+  await openAndTrust();
+  await writeFile(blog.file("jpa/그림 1.png"), PNG);
+  const library = (await call("/api/library")).json<Library>();
+  assert.deepEqual(library.snippets.map((entry) => entry.prefix), ["callout", "java"]);
+  assert.equal(library.snippets[0]?.body, "> [!${1|NOTE,TIP,WARNING|}] ${2:제목}\n> ${0}");
+  assert.deepEqual(library.fields.map((entry) => `${entry.name}:${entry.kind}${entry.required ? "!" : ""}`), [
+    "title:text!", "description:text!", "date:date!", "updated:date", "category:text!", "tags:list", "series:text",
+    "chapter:number", "cover:text", "summary:list", "testedWith:map", "draft:boolean"
+  ]);
+  assert.deepEqual([library.series[0]?.id, library.tags, library.images, library.warnings], ["jpa-basics", [{ name: "Spring", aliases: ["spring", "스프링"] }], ["jpa/그림 1.png"], []]);
+
+  await until(() => events.some((event) => event.type === "library"));
+  await rm(path.join(blog.root, ".astro/blog.schema.json"));
+  await writeFile(path.join(blog.root, "src/data/tags.json"), "[");
+  const broken = (await call("/api/library")).json<Library>();
+  assert.deepEqual([broken.fields, broken.tags, broken.snippets.length, broken.warnings], [[], [], 2, ["src/data/tags.json을 읽지 못했습니다."]]);
+});
+
+test("새 글은 블로그의 명령으로 만들고 거절 이유를 전한다", async () => {
+  await openAndTrust();
+  const create = (target: string, category = "") => call("/api/posts", { method: "POST", body: { path: target, title: "새 \"글\" & 제목", category } });
+  assert.deepEqual((await create("spring/new-post", "Spring")).json(), { path: "spring/new-post.md" });
+  assert.match(await readFile(blog.file("spring/new-post.md"), "utf8"), /^---\ntitle: "새 \\"글\\" & 제목"\n[\s\S]*category: "Spring"/);
+  const again = await create("spring/new-post");
+  assert.equal(again.statusCode, 422);
+  assert.match(again.json<{ message: string }>().message, /이미 있는 파일/);
+  assert.equal((await create("../밖")).statusCode, 422);
+  await writeFile(path.join(blog.root, "new.mjs"), "console.log('done')");
+  assert.equal((await create("spring/other")).statusCode, 502);
+});
+
+test("이미지는 글 옆에 저장하고 있는 파일을 덮어쓰지 않는다", async () => {
+  await openAndTrust();
+  assert.deepEqual((await upload("jpa/one.md", "one-배경", PNG)).json(), { name: "one-배경.png" });
+  assert.deepEqual(await readFile(blog.file("jpa/one-배경.png")), PNG);
+  assert.equal((await upload("jpa/one.md", "ONE-배경", PNG)).statusCode, 409);
+  for (const name of ["../a", "a/b", "a\\b", ".a", "a.", "a.png", "con", "a:b", "a b", ""]) {
+    assert.equal((await upload("jpa/one.md", name, PNG)).statusCode, 400, name);
+  }
+  assert.equal((await upload("jpa/one.md", "a", Buffer.from("<html>not an image</html>"))).statusCode, 415);
+  assert.deepEqual((await upload("jpa/one.md", "a", Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>'))).json(), { name: "a.svg" });
+  assert.equal((await upload("..%2F..%2Fjpa/one.md", "a", PNG)).statusCode, 400);
+  assert.equal((await upload("jpa/none.md", "a", PNG)).statusCode, 404);
+  const large = await upload("jpa/one.md", "large", Buffer.concat([PNG, Buffer.alloc(26 * 1024 * 1024)]));
+  assert.equal(large.statusCode, 413);
+  assert.match(large.json<{ message: string }>().message, /25MB/);
+});
+
+test("시리즈를 추가해도 기존 내용은 그대로다", async () => {
+  await openAndTrust();
+  const file = path.join(blog.root, "src/data/series.json");
+  const before = (await readFile(file, "utf8")).replaceAll("\n", "\r\n");
+  await writeFile(file, before);
+  const add = (id: string, title = "운영 기록") => call("/api/series", { method: "POST", body: { id, title, description: "설명" } });
+  assert.equal((await add("ops-운영")).statusCode, 200);
+  const after = await readFile(file, "utf8");
+  assert.ok(after.startsWith(before.slice(0, before.lastIndexOf("\r\n]"))));
+  assert.ok(!/(?<!\r)\n/.test(after));
+  assert.deepEqual((JSON.parse(after) as object[])[1], { id: "ops-운영", title: "운영 기록", description: "설명", order: 20, status: "ongoing", featured: false });
+  assert.equal((await add("ops-운영")).statusCode, 409);
+  for (const id of ["Bad", "a b", "-a", ""]) assert.equal((await add(id)).statusCode, 422, id);
+  assert.equal((await add("ok", " ")).statusCode, 422);
+  assert.equal(await readFile(file, "utf8"), after);
+});
+
+test("새 글의 화면이 열릴 때까지 기다리고, 계속 실패하면 오류 화면을 보여 준다", async () => {
+  let answer = 404;
+  const server = createServer((_request, response) => response.writeHead(answer).end());
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const preview = new Preview(await loadProject(blog.root), () => undefined);
+  preview.status = { state: "running", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  try {
+    setTimeout(() => (answer = 200), 300);
+    const started = Date.now();
+    assert.equal(await preview.ready("/blog/new/"), true);
+    assert.ok(Date.now() - started >= 250);
+    answer = 500;
+    assert.equal(await preview.ready("/blog/new/", { failing: 200 }), false);
+    server.close();
+    server.closeAllConnections();
+    assert.equal(await preview.ready("/blog/new/", { silent: 200 }), false);
+  } finally {
+    server.close();
+  }
 });

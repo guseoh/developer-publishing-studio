@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { PreviewStatus } from "../shared/types.ts";
+import { api } from "./api.ts";
 import type { Heading } from "./headings.ts";
 
 const WIDTHS = { pc: 1280, mobile: 390 } as const;
 type Device = keyof typeof WIDTHS;
 
 type Props = {
+  post: string;
   status: PreviewStatus;
   url: string | undefined;
   headings: Heading[];
@@ -15,10 +17,11 @@ type Props = {
 };
 
 /** The blog's real dev server in a frame, laid out at a real device width. */
-export function PreviewPane({ status, url, headings, staleReason, onRetry, onHeading }: Props) {
+export function PreviewPane({ post, status, url, headings, staleReason, onRetry, onHeading }: Props) {
   const [device, setDevice] = useState<Device>("pc");
   const [anchor, setAnchor] = useState("");
   const [reload, setReload] = useState(0);
+  const [ready, setReady] = useState<string | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const stage = useRef<HTMLDivElement>(null);
 
@@ -32,7 +35,20 @@ export function PreviewPane({ status, url, headings, staleReason, onRetry, onHea
 
   const width = WIDTHS[device];
   const scale = Math.min(1, size.width / width);
-  const page = status.state === "running" && status.url && url ? `${status.url}${url}` : null;
+  const address = status.state === "running" && status.url && url ? `${status.url}${url}` : null;
+  const page = address === ready ? address : null;
+  useEffect(() => {
+    if (!address) return;
+    let left = false;
+    // After waiting in vain the page is shown anyway, because its error helps.
+    const show = () => {
+      if (!left) setReady(address);
+    };
+    api.previewReady(post).then(show, show);
+    return () => {
+      left = true;
+    };
+  }, [address, post]);
 
   return (
     <section className="preview" aria-label="미리보기">
@@ -69,7 +85,7 @@ export function PreviewPane({ status, url, headings, staleReason, onRetry, onHea
           <div className="preview-empty">
             {status.state === "failed"
               ? <><p>미리보기를 시작하지 못했습니다.</p><pre>{status.message}</pre><button onClick={onRetry}>다시 시작</button></>
-              : <p>{status.state === "running" ? "이 글의 주소를 확인하고 있습니다." : "블로그 개발 서버를 시작하고 있습니다."}</p>}
+              : <p>{status.state === "running" ? "이 글의 화면을 준비하고 있습니다." : "블로그 개발 서버를 시작하고 있습니다."}</p>}
           </div>
         )}
       </div>
