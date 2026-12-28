@@ -1,0 +1,141 @@
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { AxeBuilder } from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { expect, post, test } from "./studio.ts";
+
+const saved = (page: Page) => expect(page.locator(".status-save")).toHaveText("저장됨");
+const violations = async (page: Page) => (await new AxeBuilder({ page }).exclude("iframe").analyze()).violations.map((entry) => `${entry.id}: ${entry.nodes[0]?.html}`);
+
+test("처음 실행해 블로그를 열고, 쓰고, 미리보기로 확인한다", async ({ page, blog, bare }) => {
+  await page.goto(bare.url);
+  expect(page.url()).not.toContain("token");
+  await page.getByLabel("폴더 경로").fill(`${blog.root}/없는폴더`);
+  await page.getByRole("button", { name: "열기" }).click();
+  await expect(page.getByRole("alert")).toContainText("폴더를 찾을 수 없습니다");
+  await page.getByLabel("폴더 경로").fill(blog.root);
+  await page.getByRole("button", { name: "열기" }).click();
+  await expect(page.getByText("node check.mjs")).toBeVisible();
+  expect(await violations(page)).toEqual([]);
+  await page.getByRole("button", { name: "허용하고 열기" }).click();
+
+  await page.getByRole("button", { name: "윈도우 글" }).click();
+  await expect(page.frameLocator("iframe").locator("main")).toContainText("본문입니다.");
+  const before = await readFile(blog.file("jpa/crlf.md"), "utf8");
+  await page.getByRole("textbox", { name: "Markdown 원문" }).click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("새로 쓴 문장");
+  await expect(page.frameLocator("iframe").locator("main")).toContainText("새로 쓴 문장");
+  await saved(page);
+  expect(await readFile(blog.file("jpa/crlf.md"), "utf8")).toBe(`${before}새로 쓴 문장`);
+  await expect(page.locator(".seam")).toHaveAttribute("data-state", "fresh");
+
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "윈도우 글" })).toBeVisible();
+  expect(await violations(page)).toEqual([]);
+});
+
+test("글을 열고 옮겨 다니기만 하면 파일을 바꾸지 않는다", async ({ desk: { page, blog, open } }) => {
+  const files = ["jpa/one.md", "jpa/crlf.md", "security/two.md"];
+  const before = await Promise.all(files.map((file) => readFile(blog.file(file))));
+  for (const title of ["하나", "윈도우 글", "둘", "하나"]) await open(title);
+  await page.keyboard.press("Control+s");
+  await page.waitForTimeout(1300);
+  expect(await Promise.all(files.map((file) => readFile(blog.file(file))))).toEqual(before);
+});
+
+test("다른 글로 옮기기 전에 저장한다", async ({ desk: { blog, open, type } }) => {
+  await open("하나");
+  await type("급히 쓴 문장");
+  await open("둘");
+  expect(await readFile(blog.file("jpa/one.md"), "utf8")).toContain("급히 쓴 문장");
+});
+
+test("한글 조합이 끝나기 전에는 저장하지 않는다", async ({ desk: { page, blog, open } }) => {
+  await open("하나");
+  await page.getByRole("textbox", { name: "Markdown 원문" }).click();
+  await page.keyboard.press("Control+End");
+  const input = await page.context().newCDPSession(page);
+  await input.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
+  await page.waitForTimeout(1600);
+  expect(await readFile(blog.file("jpa/one.md"), "utf8")).toBe(post("하나"));
+  await input.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+  await input.send("Input.insertText", { text: "한" });
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${post("하나")}한`);
+});
+
+test("문제를 누르면 그 줄로 가고, 고치면 사라진다", async ({ desk: { page, blog, open, type } }) => {
+  await open("하나");
+  await type("[[없는 글]]");
+  await page.getByRole("button", { name: "문제 1" }).click();
+  const problem = page.getByRole("region", { name: "문제 목록" }).getByRole("button", { name: /연결할 수 없는 링크/ });
+  await expect(problem).toContainText("발행 막힘");
+  await expect(problem).toContainText("13줄");
+  expect(await violations(page)).toEqual([]);
+  await page.keyboard.press("Control+Home");
+  await problem.click();
+  await page.keyboard.press("Shift+End");
+  await page.keyboard.type("고친 문장");
+  await expect(page.getByText("이 글에는 문제가 없습니다.")).toBeVisible();
+  expect(await readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${post("하나")}고친 문장`);
+});
+
+test("글 정보가 잘못되면 미리보기가 최신이 아니라고 알린다", async ({ desk: { page, blog, open } }) => {
+  await open("하나");
+  await writeFile(blog.file("jpa/one.md"), post("하나").replace('title: "하나"', 'title: ""'));
+  await expect(page.getByText("글 정보에 오류가 있어 미리보기가 최신이 아닙니다")).toBeVisible();
+  await expect(page.locator(".seam")).toHaveAttribute("data-state", "stale");
+});
+
+test("동시에 고친 글은 비교해서 고르고, 버린 쪽도 기록에서 되살린다", async ({ desk: { page, blog, open, type } }) => {
+  await open("하나");
+  await type("내 문장");
+  await writeFile(blog.file("jpa/one.md"), post("하나", "밖에서 고친 본문"));
+  await page.getByRole("button", { name: "비교하고 고르기" }).click();
+  const dialog = page.getByRole("dialog", { name: "어느 내용을 쓸까요?" });
+  await expect(dialog).toContainText("밖에서 고친 본문");
+  await expect(dialog).toContainText("내 문장");
+  expect(await violations(page)).toEqual([]);
+  expect(await readFile(blog.file("jpa/one.md"), "utf8")).toBe(post("하나", "밖에서 고친 본문"));
+  await dialog.getByRole("button", { name: "파일의 내용 쓰기" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Markdown 원문" })).toContainText("밖에서 고친 본문");
+
+  await page.getByRole("button", { name: "기록" }).click();
+  await expect(page.getByRole("dialog", { name: "저장 기록" })).toContainText("내 문장");
+  await page.getByRole("button", { name: "이 기록으로 되돌리기" }).click();
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${post("하나")}내 문장`);
+});
+
+test("파일이 삭제되면 알리고 다시 만들 수 있다", async ({ desk: { page, blog, open } }) => {
+  await open("하나");
+  await rm(blog.file("jpa/one.md"));
+  await page.getByRole("button", { name: "파일 다시 만들기" }).click();
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8").catch(() => "")).toBe(post("하나"));
+});
+
+test("포맷은 바뀔 내용을 보여 준 뒤 적용한다", async ({ desk: { page, blog, open, type } }) => {
+  await open("하나");
+  await type("\n\n\n끝\n");
+  await page.getByRole("button", { name: "포맷" }).click();
+  await page.getByRole("dialog", { name: "포맷 적용" }).getByRole("button", { name: "적용" }).click();
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${post("하나")}\n끝\n`);
+});
+
+test("Studio가 꺼져도 쓰던 내용은 화면에 남는다", async ({ desk: { page, studio, open, type } }) => {
+  await open("하나");
+  await studio.stop();
+  await type("아직 저장되지 않은 문장");
+  await expect(page.locator(".status-save")).toHaveText("저장하지 못함");
+  await expect(page.getByText("내용은 화면에 남아 있으며")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Markdown 원문" })).toContainText("아직 저장되지 않은 문장");
+});
+
+test("목록을 검색하고 초안만 볼 수 있다", async ({ desk: { page } }) => {
+  const list = page.getByRole("navigation", { name: "글 목록" });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await list.getByRole("button", { name: "초안 1" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await list.getByRole("button", { name: "전체 3" }).click();
+  await list.getByRole("searchbox").fill("윈도우");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+});
