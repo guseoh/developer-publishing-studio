@@ -10,6 +10,7 @@ import { EditorState, type Transaction } from "@codemirror/state";
 import type { PreviewStatus } from "../../src/shared/types.ts";
 import { parseCheckOutput } from "../../src/server/checks.ts";
 import { PostStore } from "../../src/server/posts.ts";
+import { Images } from "../../src/server/images.ts";
 import { GitHub } from "../../src/server/github.ts";
 import { Preview } from "../../src/server/preview.ts";
 import { loadProject, runCommand } from "../../src/server/project.ts";
@@ -133,17 +134,54 @@ test("실제 개발 서버에서 글이 열린다", async () => {
   }
 });
 
+/** A copy of the blog that can be changed, with the installed packages of the original. */
+async function copyBlog(name: string): Promise<{ root: string; content: string; data: string }> {
+  const base = path.join(temporary, name);
+  const root = path.join(base, "blog");
+  const skipped = new Set([".git", "node_modules", "dist", ".astro"]);
+  await cp(project.root, root, { recursive: true, filter: (source) => !skipped.has(path.relative(project.root, source)) });
+  await symlink(path.join(project.root, "node_modules"), path.join(root, "node_modules"), "junction");
+  return { root, content: path.join(root, path.relative(project.root, project.contentDir)), data: path.join(base, "data") };
+}
+
+test("모든 이미지의 이름을 바꿔도 블로그의 검사 결과가 같다", async () => {
+  const blog = await copyBlog("rename");
+  const copy = await loadProject(blog.root);
+  const store = new PostStore(copy.contentDir, new SnapshotStore(blog.data, copy.root));
+  const images = new Images(copy, store, blog.data);
+  const check = async () => {
+    const result = await runCommand(copy, "check");
+    assert.equal(result.code, 0, result.stderr);
+    return parseCheckOutput(result.stdout, copy.contentPrefix).issues;
+  };
+  const issues = await check();
+  const before = (await images.list()).images;
+  assert.ok(before.some((image) => image.uses.length > 0));
+  const changed = new Set<string>();
+  const names = new Map<string, string>();
+  for (const [index, image] of before.entries()) {
+    const plan = await images.plan(image.path, `새-이름-${index}`);
+    assert.deepEqual(plan.posts.map((post) => post.path).sort(), [...new Set(image.uses.map((use) => use.post))].sort(), image.path);
+    await images.rename(image.path, `새-이름-${index}`, Object.fromEntries(plan.posts.map((post) => [post.path, post.hash])));
+    plan.posts.forEach((post) => changed.add(post.path));
+    names.set(plan.to, image.path);
+  }
+  const after = (await images.list()).images.map((image) => ({ ...image, path: names.get(image.path)! }));
+  assert.deepEqual(after.sort((a, b) => a.path.localeCompare(b.path, "ko")), before);
+  // Also finds images that a post names but that are not there.
+  assert.deepEqual(await check(), issues);
+  await Promise.all([...changed].map(async (post) => {
+    const { source } = await store.read(post);
+    assert.equal((await runCommand(copy, "format", [], source)).stdout, source, post);
+  }));
+});
+
 test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
   const remote = await createRemote(async (deployMeta) => {
-    const base = path.join(temporary, "publish");
-    const root = path.join(base, "blog");
-    const skipped = new Set([".git", "node_modules", "dist", ".astro"]);
-    await cp(project.root, root, { recursive: true, filter: (source) => !skipped.has(path.relative(project.root, source)) });
-    await symlink(path.join(project.root, "node_modules"), path.join(root, "node_modules"), "junction");
+    const { root, content: folder, data } = await copyBlog("publish");
     const config = path.join(root, "studio.config.json");
     await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(config, "utf8")) as object, deployMeta }));
-    const folder = path.join(root, path.relative(project.root, project.contentDir));
-    return { root, content: folder, data: path.join(base, "data"), file: (name) => path.join(folder, name), remove: async () => undefined };
+    return { root, content: folder, data, file: (name) => path.join(folder, name), remove: async () => undefined };
   });
   const copy = await loadProject(remote.blog.root);
   const store = new PostStore(copy.contentDir, new SnapshotStore(remote.blog.data, copy.root));

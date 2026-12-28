@@ -11,7 +11,9 @@ import { AddImage, NewPost, NewSeries, Shortcuts } from "./Forms.tsx";
 import { setField } from "../shared/frontmatter.ts";
 import { findHeadings } from "./headings.ts";
 import { Icon } from "./Icon.tsx";
+import { ImagesDialog } from "./Images.tsx";
 import { type Change, InfoForm, isEditable, seriesChanges } from "./InfoForm.tsx";
+import { LinksDialog } from "./Links.tsx";
 import { Menu } from "./Menu.tsx";
 import { imageTargets, linkTargets, suggestImageName } from "./names.ts";
 import { PostList } from "./PostList.tsx";
@@ -65,7 +67,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [save, setSave] = useState<SaveState>({ kind: "saved" });
   const [online, setOnline] = useState(true);
   const [notice, setNotice] = useState("");
-  const [dialog, setDialog] = useState<"history" | "conflict" | "new-post" | "new-series" | "shortcuts" | "close" | { formatted: string } | null>(null);
+  const [dialog, setDialog] = useState<"history" | "conflict" | "new-post" | "new-series" | "shortcuts" | "close" | { tool: "images" | "links"; post: string | null } | { formatted: string } | null>(null);
   const [showList, setShowList] = useStored<boolean>("studio.list", true);
   const [showPreview, setShowPreview] = useStored<boolean>("studio.preview", true);
   const [showProblems, setShowProblems] = useStored<boolean>("studio.problems", false);
@@ -382,6 +384,14 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     setShare(Math.min(75, Math.max(25, share + step)));
   };
 
+  /** These read the files, so what was just typed has to be in them. */
+  const openTool = (tool: "images" | "links", path: string | null) => {
+    void Promise.resolve(session.current?.flush() ?? true).then((saved) => (saved ? setDialog({ tool, post: path }) : setNotice("저장하지 못한 내용이 있어 열지 않았습니다.")));
+  };
+  const leaveTool = (path: string, line: number) => {
+    flushSync(() => setDialog(null));
+    void openPost(path, line);
+  };
   const newPost = () => setDialog("new-post");
   const switchBlog = () => {
     void Promise.resolve(session.current?.flush() ?? true).then((saved) => (saved ? onSwitch() : setNotice("저장하지 못한 내용이 있습니다.")));
@@ -391,7 +401,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     <div className="workbench" data-list={showList} style={{ "--split": `${share}%` } as CSSProperties}>
       {showList && <PostList
         posts={posts} current={current} issues={check.issues} blog={initial.project?.name ?? ""}
-        menu={[{ label: "단축키", run: () => setDialog("shortcuts") }, { label: "다른 블로그 열기", run: switchBlog }]}
+        menu={[{ label: "이미지 관리", run: () => openTool("images", null) }, { label: "외부 링크 확인", run: () => openTool("links", null) }, { label: "단축키", run: () => setDialog("shortcuts") }, { label: "다른 블로그 열기", run: switchBlog }]}
         onOpen={(path) => void openPost(path)} onNew={newPost} onCollapse={() => setShowList(false)}
       />}
       <main className="desk" data-preview={showPreview && current !== null}>
@@ -415,6 +425,8 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
                 <Menu label="더 보기" items={[
                   { label: "포맷", keys: keysOf("format"), run: format },
                   { label: "저장 기록", run: () => setDialog("history") },
+                  { label: "이미지 관리", run: () => openTool("images", current) },
+                  { label: "외부 링크 확인", run: () => openTool("links", current) },
                   { label: showSource ? "글 정보 원문 숨기기" : "글 정보 원문 보기", run: () => setShowSource(!showSource) },
                   { label: "단축키", run: () => setDialog("shortcuts") }
                 ]} />
@@ -528,7 +540,10 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
           <Comparison before={save.disk.source} after={text} />
         </Dialog>
       )}
-      {typeof dialog === "object" && dialog && (
+      {typeof dialog === "object" && dialog && "tool" in dialog && (dialog.tool === "images"
+        ? <ImagesDialog posts={posts} post={dialog.post} onOpen={leaveTool} onNotice={setNotice} onClose={() => setDialog(null)} />
+        : <LinksDialog posts={posts} post={dialog.post} onOpen={leaveTool} onClose={() => setDialog(null)} />)}
+      {typeof dialog === "object" && dialog && "formatted" in dialog && (
         <Dialog title="포맷 적용" onClose={() => setDialog(null)} actions={<>
           <button className="primary" onClick={() => applyEdit(dialog.formatted)}>적용</button>
           <button onClick={() => setDialog(null)}>취소</button>

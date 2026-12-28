@@ -1,17 +1,20 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, symlink, unlink } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { setField } from "../shared/frontmatter.ts";
-import type { PublishRun, PublishStep } from "../shared/types.ts";
+import type { Issue, PublishRun, PublishStep } from "../shared/types.ts";
 import { parseCheckOutput } from "./checks.ts";
 import { StudioError } from "./errors.ts";
 import { writeAtomic } from "./files.ts";
 import { type Blobs, Git } from "./git.ts";
 import { GitHub, GitHubError, type Pull } from "./github.ts";
+import type { Links } from "./links.ts";
 import { type PostStore, readSummary } from "./posts.ts";
 import { lastLines } from "./process.ts";
 import { type Project, runCommand } from "./project.ts";
+import { FileIndex, findReferences, renameReferences } from "./references.ts";
 import { decode, restoreFormat, toEditorText } from "./text.ts";
 
 /** What has to survive a restart. Only `run` is shown to the browser. */
@@ -31,7 +34,7 @@ type Entry = {
 };
 type Stored = { entries: Entry[]; /** Last published version of each file. */ published: Record<string, string> };
 
-export type PublishOptions = { github?: (repository: string) => GitHub; poll?: number };
+export type PublishOptions = { github?: (repository: string) => GitHub; poll?: number; /** Checks links to other sites when given. */ links?: Links };
 
 const MINUTE = 60_000;
 const DEPLOY_SLOW = 10 * MINUTE;
@@ -46,6 +49,7 @@ export class Publisher {
   readonly #onChange: (runs: PublishRun[]) => void;
   readonly #makeGitHub: (repository: string) => GitHub;
   readonly #poll: number;
+  readonly #links: Links | undefined;
   readonly #tasks = new Map<string, { stop: AbortController; work: Promise<void> }>();
   /** Runs the person agreed to since Studio started. */
   readonly #agreed = new Set<string>();
@@ -54,7 +58,8 @@ export class Publisher {
   #writing: Promise<void> = Promise.resolve();
   #closed = false;
 
-  constructor(project: Project, posts: PostStore, dataDir: string, onChange: (runs: PublishRun[]) => void, { github = (name) => new GitHub(name), poll = 10_000 }: PublishOptions = {}) {
+  constructor(project: Project, posts: PostStore, dataDir: string, onChange: (runs: PublishRun[]) => void, { github = (name) => new GitHub(name), poll = 10_000, links }: PublishOptions = {}) {
+    this.#links = links;
     this.#project = project;
     this.#posts = posts;
     this.#git = new Git(project.root);
@@ -201,6 +206,7 @@ export class Publisher {
     const blocking = issues.filter((issue) => issue.severity === "block" && (issue.file === run.post || files.some((file) => file.path === issue.file)))
       // The checked text lacks the "draft" line, which the editor still shows.
       .map((issue) => (issue.file === run.post && removedLine && issue.line >= removedLine ? { ...issue, line: issue.line + 1 } : issue));
+    blocking.push(...await this.#checkLinks(entry, signal));
     if (blocking.length) return { step: "check", state: "failed", message: "고쳐야 발행할 수 있는 문제가 있습니다.", issues: blocking, retry: ["prepare"] };
 
     const url = urls[run.post] && new URL(urls[run.post]!, this.#publish.deployMeta).href;
@@ -215,6 +221,16 @@ export class Publisher {
       };
     }
     return { step: "build", state: "review" };
+  }
+
+  /** Pages that are gone stop the post. Sites that give no clear answer are only named. */
+  async #checkLinks(entry: Entry, signal: AbortSignal): Promise<Issue[]> {
+    const links = (await this.#links?.check(entry.run.post, { signal }) ?? []).filter((link) => link.exception === undefined);
+    const unsure = links.filter((link) => link.result?.state === "unsure");
+    if (unsure.length) this.#note(entry, `확인하지 못한 외부 링크가 ${unsure.length}개 있습니다. 발행을 막지는 않습니다: ${unsure.slice(0, 3).map((link) => link.url).join(", ")}${unsure.length > 3 ? " …" : ""}`);
+    return links.filter((link) => link.result?.state === "broken").flatMap((link) => link.uses.map(({ post, line }): Issue => ({
+      file: post, line, rule: "external-link", severity: "block", message: `${link.result!.message}: ${link.url}`
+    })));
   }
 
   /** Decides which files belong to this post. `before` is what the main branch has now. */
@@ -242,14 +258,26 @@ export class Publisher {
       local.set(file, blob);
     };
 
+    const onDisk = (await this.#git.workingFiles([contentPrefix])).filter((file) => existsSync(path.join(this.#project.root, file)));
+    const inBase = [...base!.keys()].filter((file) => file.startsWith(contentPrefix));
+    const used = this.#uses(source, entry.run.post, onDisk);
+    const gone = [...this.#uses(previous, entry.run.post, inBase)].filter((file) => !onDisk.includes(file));
+    const carried = new Set<string>();
+    for (const file of gone) {
+      const { posts, renamed, keep } = await this.#othersUsing(file, post, base!, onDisk, used);
+      if (renamed) await add(renamed);
+      if (!keep) await add(file);
+      for (const [other, blob] of posts) {
+        wanted.set(other, blob);
+        carried.add(other);
+      }
+    }
+    if (carried.size) this.#note(entry, `이미지 이름이 바뀌어, 같은 이미지를 쓰는 다른 글 ${carried.size}개의 이미지 주소도 함께 고칩니다. 그 글의 다른 수정은 올라가지 않습니다.`);
+
     const seriesFile = special.series && path.relative(this.#project.root, special.series).split(path.sep).join("/");
     for (const file of new Set([...base!.keys(), ...await this.#git.workingFiles(paths)])) {
-      const inContent = file.startsWith(contentPrefix);
       if (file.endsWith(".md")) continue;
-      const mentioned = inContent
-        ? mentions(source, file) || (mentions(previous, file) && await this.#localBlob(file) === null)
-        : file !== seriesFile || series !== undefined;
-      if (mentioned) await add(file);
+      if (file.startsWith(contentPrefix) ? used.has(file) : file !== seriesFile || series !== undefined) await add(file);
     }
     for (const [file, blob] of [...wanted]) {
       const remote = base!.get(file) ?? null;
@@ -257,6 +285,8 @@ export class Publisher {
         wanted.delete(file);
         continue;
       }
+      // Made from the version on the main branch, so there is nothing to lose.
+      if (carried.has(file)) continue;
       const versions = [...known.map((files) => files.get(file) ?? null), this.#stored.published[file] ?? null];
       if (!versions.includes(remote)) {
         // Not edited here, only older: the newer one on the main branch stays.
@@ -272,6 +302,48 @@ export class Publisher {
     entry.local = [...local];
     const lines = text.split("\n");
     return { before: base!, removedLine: draft ? source.split("\n").findIndex((line, index) => line !== lines[index]) + 1 : 0 };
+  }
+
+  /** The files a post refers to, out of `files`. All paths start at the repository. */
+  #uses(source: string, post: string, files: string[]): Set<string> {
+    const { contentPrefix } = this.#project;
+    const index = new FileIndex(files.map((file) => file.slice(contentPrefix.length)));
+    return new Set(findReferences(source).flatMap((reference) => index.resolve(reference, post) ?? []).map((file) => contentPrefix + file));
+  }
+
+  /**
+   * Other published posts that still need an image which is gone here. When it was
+   * renamed, they are published with the new name, because the site cannot be built
+   * with only half of a rename. Otherwise the image stays on the main branch.
+   */
+  async #othersUsing(image: string, post: string, base: Map<string, string>, onDisk: string[], used: Set<string>): Promise<{ posts: Blobs; renamed?: string; keep: boolean }> {
+    const { contentPrefix } = this.#project;
+    const inBase = [...base.keys()].filter((file) => file.startsWith(contentPrefix));
+    const others = new Map<string, string>();
+    for (const file of inBase) {
+      if (!file.endsWith(".md") || file === post) continue;
+      const raw = await this.#git.read(base.get(file)!);
+      if (this.#uses(toEditorText(raw), file.slice(contentPrefix.length), inBase).has(image)) others.set(file, raw);
+    }
+    if (!others.size) return { posts: new Map(), keep: false };
+
+    let renamed: string | undefined;
+    const candidates = onDisk.filter((file) => path.posix.extname(file) === path.posix.extname(image));
+    for (const file of candidates.sort((a, b) => Number(used.has(b)) - Number(used.has(a)))) {
+      if (await this.#localBlob(file) === base.get(image)) {
+        renamed = file;
+        break;
+      }
+    }
+    if (!renamed) return { posts: new Map(), keep: true };
+    const relative = (file: string) => file.slice(contentPrefix.length);
+    const changed = renameReferences(new Map([...others].map(([file, raw]) => [relative(file), toEditorText(raw)])), inBase.map(relative), relative(image), relative(renamed));
+    const posts: Blobs = new Map();
+    for (const [file, text] of changed) {
+      const target = contentPrefix + file;
+      posts.set(target, await this.#git.store(target, Buffer.from(restoreFormat(others.get(target)!, text), "utf8")));
+    }
+    return { posts, renamed, keep: false };
   }
 
   async #localBlob(file: string): Promise<string | null> {
@@ -597,18 +669,6 @@ export class Publisher {
 
 function keep({ state, message, link, retry }: PublishRun): Pick<PublishRun, "state" | "message" | "link" | "retry"> {
   return { state, ...(message ? { message } : {}), ...(link ? { link } : {}), ...(retry ? { retry } : {}) };
-}
-
-/** Whether a post uses a file next to it or, as Obsidian does, anywhere by name. */
-function mentions(source: string, file: string): boolean {
-  const name = path.posix.basename(file).normalize("NFC");
-  const text = source.normalize("NFC");
-  return [name, encodeURIComponent(name), encodeURI(name)].some((form) => {
-    for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1)) {
-      if (/[\s/([<"'=:]/.test(text[at - 1] ?? " ") && /[\s)\]>"'|#?]/.test(text[at + form.length] ?? " ")) return true;
-    }
-    return false;
-  });
 }
 
 function runId(post: string): string {

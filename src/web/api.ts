@@ -1,4 +1,4 @@
-import type { CheckStatus, Library, PostDocument, PostSummary, PreviewStatus, PublishRun, Series, Snapshot, NumberedEvent, StudioState } from "../shared/types.ts";
+import type { CheckStatus, ExternalLink, ImageList, Library, PostDocument, PostSummary, PreviewStatus, PublishRun, RenamePlan, Series, Snapshot, NumberedEvent, StudioState } from "../shared/types.ts";
 import { ConflictError } from "./document-session.ts";
 
 export class ApiError extends Error {
@@ -38,6 +38,16 @@ export const api = {
   create: (path: string, title: string, category: string) => request<{ path: string }>("POST", "/api/posts", { path, title, category }),
   addSeries: (series: Series) => request<Series>("POST", "/api/series", series),
   addImage: (post: string, name: string, file: File) => request<{ name: string }>("POST", `/api/images/${encode(post)}?name=${encodeURIComponent(name)}`, file),
+  images: () => request<ImageList>("GET", "/api/images"),
+  imageUrl: (image: string) => `/api/images/${encode(image)}`,
+  planRename: (image: string, name: string) => request<RenamePlan>("POST", "/api/images-rename/plan", { image, name }),
+  renameImage: (image: string, name: string, hashes: Record<string, string>) => request<{ to: string }>("POST", "/api/images-rename", { image, name, hashes }),
+  discardImages: (images: string[]) => request<ImageList>("POST", "/api/trash", { images }),
+  restoreImage: (id: string) => request<ImageList>("POST", `/api/trash/${encodeURIComponent(id)}/restore`),
+  /** An empty post means the whole blog. */
+  links: (post: string) => request<ExternalLink[]>("GET", `/api/links?post=${encodeURIComponent(post)}`),
+  checkLinks: (post: string, again: boolean) => request<ExternalLink[]>("POST", "/api/links/check", { post, again }),
+  exceptLink: (url: string, reason: string) => request<unknown>("POST", "/api/links/exception", { url, reason }),
   posts: () => request<PostSummary[]>("GET", "/api/posts"),
   read: (path: string) => request<PostDocument>("GET", `/api/posts/${encode(path)}`),
   save: (path: string, source: string, baseHash: string | null) => request<PostDocument>("PUT", `/api/posts/${encode(path)}`, { source, baseHash }),

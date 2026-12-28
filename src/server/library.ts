@@ -4,9 +4,9 @@ import type { Field, Library, Series, Snippet, Tag } from "../shared/types.ts";
 import { StudioError } from "./errors.ts";
 import { writeAtomic } from "./files.ts";
 import { type FileName, isInside, type Project, runCommand } from "./project.ts";
+import { isImage } from "./references.ts";
 import { decode, restoreFormat, toEditorText } from "./text.ts";
 
-const IMAGE = /\.(png|jpe?g|webp|gif|avif|svg)$/i;
 type Json = Record<string, unknown>;
 
 export async function readLibrary(project: Project): Promise<Library> {
@@ -32,7 +32,7 @@ export async function readLibrary(project: Project): Promise<Library> {
     readdir(project.contentDir, { recursive: true, withFileTypes: true })
   ]);
   const images = files
-    .filter((entry) => entry.isFile() && IMAGE.test(entry.name))
+    .filter((entry) => entry.isFile() && isImage(entry.name))
     .map((entry) => path.relative(project.contentDir, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))
     .sort((a, b) => a.localeCompare(b, "ko"));
   return { snippets, fields, series, tags, images, warnings };

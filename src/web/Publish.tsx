@@ -87,6 +87,7 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
         {run.issues && <ul className="publish-issues">{run.issues.map((issue, index) => (
           <li key={index}><button className="problem" onClick={() => onIssue(issue)}><span className="tag-block">막음</span><span>{issue.message}</span><span className="problem-place">{issue.file}:{issue.line}</span></button></li>
         ))}</ul>}
+        {run.issues?.some((issue) => issue.rule === "external-link") && <p className="hint">브라우저에서는 열리는 페이지라면 글의 "더 보기"에 있는 "외부 링크 확인"에서 예외로 둘 수 있습니다.</p>}
         {run.log && <pre className="publish-log" tabIndex={0} aria-label="실행 기록">{run.log}</pre>}
         {!reviewing && run.state !== "done" && <Steps run={run} />}
         {run.notes.map((note) => <p key={note} className="hint">{note}</p>)}

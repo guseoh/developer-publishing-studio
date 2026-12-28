@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { type ChildProcess, spawn } from "node:child_process";
 import { test as base, expect, type Page } from "@playwright/test";
 import path from "node:path";
@@ -93,3 +94,6 @@ export const test = base.extend<{ onGitHub: boolean; remote: Remote | null; blog
     await studio.stop();
   }
 });
+
+/** What axe finds wrong on the page. */
+export const violations = async (page: Page) => (await new AxeBuilder({ page }).exclude("iframe").analyze()).violations.map((entry) => `${entry.id}: ${entry.nodes[0]?.html}`);
