@@ -130,6 +130,7 @@ sealed class StudioWindow : Form
         }
         catch (Exception error)
         {
+            Record(error);
             Fail(error.Message);
         }
     }
@@ -228,6 +229,14 @@ sealed class StudioWindow : Form
         }
         catch (Exception) { }
         job.Dispose();
+    }
+
+    /// Keeps the last failure in app.log, because there is no terminal to look at.
+    void Record(Exception error)
+    {
+        string text;
+        lock (output) text = output.ToString();
+        try { File.WriteAllText(Path.Combine(data, "app.log"), DateTime.Now.ToString("s") + "\r\n" + error + "\r\n\r\n" + text); } catch (Exception) { }
     }
 
     void Fail(string text)

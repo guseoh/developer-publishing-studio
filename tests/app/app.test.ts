@@ -65,6 +65,8 @@ test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, t
     await until(() => servers() === 0, "앱을 닫았는데 서버가 남았습니다.", 15_000);
   } catch (error) {
     picture("failed");
+    console.log(await readFile(path.join(blog.data, "app.log"), "utf8").catch(() => "app.log 없음"));
+    console.log(powershell("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Select-Object -First 1 -ExpandProperty CommandLine; Get-NetTCPConnection -State Listen | Where-Object LocalPort -gt 4000 | Format-Table LocalAddress,LocalPort,OwningProcess | Out-String"));
     throw error;
   } finally {
     app.child.kill();
