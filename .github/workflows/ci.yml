@@ -64,6 +64,14 @@ jobs:
       - run: npm run test:app
         env:
           STUDIO_PICTURES: pictures
+      - if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem pictures) {
+            $i = [Drawing.Image]::FromFile($f.FullName); $m = New-Object IO.MemoryStream; $i.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+            "PIC $($f.BaseName)"; $t = [Convert]::ToBase64String($m.ToArray()); for ($n = 0; $n -lt $t.Length; $n += 4000) { 'B64 ' + $t.Substring($n, [Math]::Min(4000, $t.Length - $n)) }
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
