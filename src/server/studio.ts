@@ -102,7 +102,7 @@ export class Studio {
     const posts = new PostStore(project.contentDir, snapshots);
     const checks = new CheckRunner(project, (check) => this.#emit({ type: "check", check }));
     const preview = new Preview(project, (status) => this.#emit({ type: "preview", preview: status }));
-    const watcher = watch([project.contentDir, ...project.watchFiles], {
+    const watcher = watch([project.contentDir, ...Object.values(project.files)], {
       ignoreInitial: true,
       ignored: (file) => file.endsWith(".studio-tmp")
     });
@@ -111,6 +111,8 @@ export class Studio {
       const post = path.relative(project.contentDir, file).split(path.sep).join("/");
       if (!post.startsWith("../") && isPostName(path.basename(file))) {
         void posts.hash(post).then((hash) => this.#emit({ type: "file", path: post, hash }));
+      } else {
+        this.#emit({ type: "library" });
       }
       checks.schedule();
     });

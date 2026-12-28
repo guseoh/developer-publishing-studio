@@ -1,4 +1,4 @@
-import type { CheckStatus, PostDocument, PostSummary, PreviewStatus, Snapshot, StudioEvent, StudioState } from "../shared/types.ts";
+import type { CheckStatus, Library, PostDocument, PostSummary, PreviewStatus, Series, Snapshot, StudioEvent, StudioState } from "../shared/types.ts";
 import { ConflictError } from "./document-session.ts";
 
 export class ApiError extends Error {
@@ -14,7 +14,9 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   try {
     response = await fetch(url, {
       method,
-      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      ...(body === undefined ? {}
+        : body instanceof Blob ? { headers: { "Content-Type": "application/octet-stream" }, body }
+        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     });
   } catch {
     throw new ApiError("offline", "Studio와 연결이 끊겼습니다. 터미널에서 Studio가 실행 중인지 확인해 주세요.");
@@ -32,6 +34,10 @@ export const api = {
   state: () => request<StudioState>("GET", "/api/state"),
   open: (path: string) => request<StudioState>("POST", "/api/project", { path }),
   trust: (fingerprint: string) => request<StudioState>("POST", "/api/project/trust", { fingerprint }),
+  library: () => request<Library>("GET", "/api/library"),
+  create: (path: string, title: string, category: string) => request<{ path: string }>("POST", "/api/posts", { path, title, category }),
+  addSeries: (series: Series) => request<Series>("POST", "/api/series", series),
+  addImage: (post: string, name: string, file: File) => request<{ name: string }>("POST", `/api/images/${encode(post)}?name=${encodeURIComponent(name)}`, file),
   posts: () => request<PostSummary[]>("GET", "/api/posts"),
   read: (path: string) => request<PostDocument>("GET", `/api/posts/${encode(path)}`),
   save: (path: string, source: string, baseHash: string | null) => request<PostDocument>("PUT", `/api/posts/${encode(path)}`, { source, baseHash }),
@@ -40,6 +46,7 @@ export const api = {
   keep: (path: string, source: string) => request<unknown>("POST", `/api/snapshots/${encode(path)}`, { source }),
   format: (source: string) => request<{ source: string }>("POST", "/api/format", { source }),
   check: () => request<CheckStatus>("POST", "/api/check"),
+  previewReady: (path: string) => request<{ ready: boolean }>("GET", `/api/preview/${encode(path)}`),
   preview: () => request<PreviewStatus>("POST", "/api/preview")
 };
 

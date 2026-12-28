@@ -14,6 +14,27 @@ export type PostSummary = {
   category: string;
   date: string;
   draft: boolean;
+  tags: string[];
+  series?: string;
+  chapter?: number;
+};
+
+export type Snippet = { name: string; prefix: string; body: string; description: string };
+export type FieldKind = "text" | "date" | "number" | "boolean" | "list" | "map";
+export type Field = { name: string; kind: FieldKind; required: boolean };
+export type Series = { id: string; title: string; description: string };
+export type Tag = { name: string; aliases: string[] };
+
+/** What the blog offers while writing. Read again whenever one of its files changes. */
+export type Library = {
+  snippets: Snippet[];
+  /** Front matter entries in the blog's own order. Empty until Astro has created the schema. */
+  fields: Field[];
+  series: Series[];
+  tags: Tag[];
+  /** Relative to the content folder. */
+  images: string[];
+  warnings: string[];
 };
 
 export type PostDocument = {
@@ -63,4 +84,5 @@ export type StudioEvent =
   | { type: "file"; path: string; hash: string | null }
   | { type: "check"; check: CheckStatus }
   | { type: "preview"; preview: PreviewStatus }
+  | { type: "library" }
   | { type: "project" };
