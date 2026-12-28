@@ -66,7 +66,34 @@ test("덮어쓰기 전 내용은 기록에 남고 간격 안에서는 쌓이지 
   document = await posts.save("jpa/log.md", "v4\n", document.hash);
   await writeFile(blog.file("jpa/log.md"), "밖\n");
   await posts.save("jpa/log.md", "v5\n", (await posts.read("jpa/log.md")).hash);
-  assert.deepEqual(await Promise.all((await snapshots.list("jpa/log.md")).map((entry) => snapshots.read("jpa/log.md", entry.id))), ["밖\n", "v3\n", "v0\n"]);
+  assert.deepEqual(await Promise.all((await snapshots.list("jpa/log.md")).map((entry) => snapshots.read("jpa/log.md", entry.id))), ["밖\n", "v4\n", "v3\n", "v0\n"]);
+});
+
+test("다른 프로그램이 바꾸면 마지막으로 쓴 글을 간격과 상관없이 기록에 남긴다", async () => {
+  const kept = async (post: string) => Promise.all((await snapshots.list(post)).map((entry) => snapshots.read(post, entry.id)));
+  await writeFile(blog.file("jpa/outside.md"), "v0\n");
+  let document = await posts.read("jpa/outside.md");
+  for (const version of ["v1", "v2", "v3"]) document = await posts.save("jpa/outside.md", `${version}\n`, document.hash);
+  assert.deepEqual(await posts.changed("jpa/outside.md"), { hash: document.hash, own: true });
+  assert.deepEqual(await kept("jpa/outside.md"), ["v0\n"]);
+
+  // Also while the post is not open: nothing reads it, only the change is noticed.
+  await writeFile(blog.file("jpa/outside.md"), "밖\n");
+  assert.equal((await posts.changed("jpa/outside.md")).own, false);
+  assert.deepEqual(await kept("jpa/outside.md"), ["v3\n", "v0\n"]);
+
+  document = await posts.read("jpa/outside.md");
+  await posts.save("jpa/outside.md", "v4\n", document.hash);
+  await rm(blog.file("jpa/outside.md"));
+  assert.deepEqual(await posts.changed("jpa/outside.md"), { hash: null, own: false });
+  assert.equal((await kept("jpa/outside.md"))[0], "v4\n");
+});
+
+test("Studio를 닫으면 마지막으로 쓴 글을 기록에 남긴다", async () => {
+  const opened = await posts.read("jpa/one.md");
+  await posts.save("jpa/one.md", "마지막\n", opened.hash);
+  await posts.close();
+  assert.equal(await snapshots.read("jpa/one.md", (await snapshots.list("jpa/one.md"))[0]!.id), "마지막\n");
 });
 
 test("기록은 글마다 50개까지만 둔다", async () => {

@@ -106,7 +106,7 @@ export type Blame = { commits: Record<string, Commit & { /** The history was cut
 export type NumberedEvent = StudioEvent & { revision: number };
 
 export type StudioEvent =
-  | { type: "file"; path: string; hash: string | null }
+  | { type: "file"; path: string; hash: string | null; /** Studio wrote it, not another program. */ own: boolean }
   | { type: "check"; check: CheckStatus }
   | { type: "publish"; runs: PublishRun[] }
   | { type: "library" }
@@ -131,6 +131,8 @@ export type PublishRun = {
   link?: { label: string; url: string };
   files: { path: string; change: "added" | "modified" | "deleted" }[];
   commitMessage: string;
+  /** The branch is on GitHub and not merged, so it stays there unless Studio removes it. */
+  pushed?: true;
   /** Why the pull request has to be made by hand. */
   manual?: string;
   pull?: { number: number; url: string };

@@ -11,6 +11,7 @@ function setup(source = "처음") {
   const saves: string[] = [];
   const states: string[] = [];
   const replaced: string[] = [];
+  const noticed: string[] = [];
   const control = { fail: false, delay: 0, composing: false };
   const document = () => (disk.source === null ? null : { path: "a.md", source: disk.source, hash: disk.hash });
   const session = new DocumentSession({ path: "a.md", source, hash: "h1" }, {
@@ -31,13 +32,14 @@ function setup(source = "처음") {
   }, {
     onState: (state: SaveState) => states.push(state.kind),
     onReplace: (text) => replaced.push(text),
+    onOutside: (before) => noticed.push(before),
     isComposing: () => control.composing
   }, { idle: 20, composing: 5, retry: 20, missing: 10 });
   const write = (text: string | null) => {
     disk.source = text;
     disk.hash = `h${(version += 1)}`;
   };
-  return { session, disk, kept, saves, states, replaced, control, outside: (text: string | null) => { write(text); session.external(text === null ? null : disk.hash); } };
+  return { session, disk, kept, saves, states, replaced, noticed, control, outside: (text: string | null, own = false) => { write(text); session.external(text === null ? null : disk.hash, own); } };
 }
 
 test("입력을 멈추면 한 번만 저장한다", async () => {
@@ -87,12 +89,33 @@ test("내 저장으로 생긴 파일 변경 알림은 무시한다", async () =>
 });
 
 test("고친 내용이 없으면 밖에서 바뀐 내용을 불러온다", async () => {
-  const { session, outside, replaced } = setup();
+  const { session, outside, replaced, noticed } = setup();
   outside("밖");
   await sleep(10);
   assert.deepEqual(replaced, ["밖"]);
+  assert.deepEqual(noticed, ["처음"]);
   session.edit("밖+내것");
   assert.equal(await session.flush(), true);
+});
+
+test("Studio가 바꾼 내용은 알리지 않고, 쓰던 내용과 합친다", async () => {
+  const { session, outside, replaced, noticed, disk } = setup("제목\n초안\n\n본문");
+  session.edit("제목\n초안\n\n본문 이어서");
+  outside("제목\n\n본문", true);
+  await sleep(10);
+  assert.deepEqual(replaced, ["제목\n\n본문 이어서"]);
+  await sleep(50);
+  assert.equal(session.state.kind, "saved");
+  assert.equal(disk.source, "제목\n\n본문 이어서");
+  outside("새 제목\n\n본문 이어서", true);
+  await sleep(10);
+  assert.equal(session.text, "새 제목\n\n본문 이어서");
+  assert.deepEqual(noticed, []);
+
+  session.edit("내 제목\n\n본문 이어서");
+  outside("다른 제목\n\n본문 이어서", true);
+  await sleep(10);
+  assert.equal(session.state.kind, "conflict", "같은 곳을 고쳤으면 묻는다");
 });
 
 test("둘 다 고쳤으면 멈추고, 고를 때까지 저장하지 않는다", async () => {

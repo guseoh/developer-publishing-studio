@@ -27,6 +27,8 @@ type Hooks = {
   onState: (state: SaveState) => void;
   /** The editor must show this text instead of its own. */
   onReplace: (source: string) => void;
+  /** Another program changed the post and its text was loaded. `before` was on screen until then. */
+  onOutside?: (before: string) => void;
   isComposing?: () => boolean;
 };
 
@@ -46,6 +48,8 @@ export class DocumentSession {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #saving: Promise<boolean> | undefined;
   #recheck = false;
+  /** The newest content that Studio itself wrote apart from this session, like a removed draft mark. */
+  #own: string | null = null;
   #disposed = false;
 
   constructor(document: PostDocument, api: SessionApi, hooks: Hooks, timing: Partial<Timing> = {}) {
@@ -94,7 +98,8 @@ export class DocumentSession {
   }
 
   /** Called when the file changed on disk, including through our own saves. */
-  external(hash: string | null): void {
+  external(hash: string | null, own = false): void {
+    if (own) this.#own = hash;
     if (this.#saving) {
       // This may be the save in progress. Compare again once its hash is known.
       this.#recheck = true;
@@ -123,7 +128,21 @@ export class DocumentSession {
     }
     if (this.#disposed || this.#saving || this.#base !== base) return;
     if (disk?.hash === base && this.#state.kind !== "conflict") return;
-    if (disk && (disk.source === this.#text || !this.hasUnsavedText)) return this.#load(disk);
+    if (disk && (disk.source === this.#text || !this.hasUnsavedText)) {
+      const before = this.#text;
+      this.#load(disk);
+      if (disk.source !== before && disk.hash !== this.#own) this.#hooks.onOutside?.(before);
+      return;
+    }
+    const merged = disk && disk.hash === this.#own ? merge(this.#saved, this.#text, disk.source) : null;
+    if (disk && merged !== null) {
+      this.#base = disk.hash;
+      this.#saved = disk.source;
+      this.#text = merged;
+      this.#hooks.onReplace(merged);
+      this.#set({ kind: "dirty" });
+      return this.#schedule(this.#timing.idle);
+    }
     clearTimeout(this.#timer);
     this.#set({ kind: "conflict", disk });
   }
@@ -203,4 +222,21 @@ export class DocumentSession {
     this.#state = state;
     if (!this.#disposed) this.#hooks.onState(state);
   }
+}
+
+/** Both changes to `base` in one text, or null when they touch the same place. */
+export function merge(base: string, mine: string, other: string): string | null {
+  const [a, b] = [changeOf(base, mine), changeOf(base, other)];
+  const [first, second] = a.from <= b.from ? [a, b] : [b, a];
+  if (first.to >= second.from) return null;
+  return base.slice(0, first.from) + first.insert + base.slice(first.to, second.from) + second.insert + base.slice(second.to);
+}
+
+function changeOf(base: string, next: string): { from: number; to: number; insert: string } {
+  const shortest = Math.min(base.length, next.length);
+  let from = 0;
+  while (from < shortest && base[from] === next[from]) from += 1;
+  let tail = 0;
+  while (tail < shortest - from && base[base.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
+  return { from, to: base.length - tail, insert: next.slice(from, next.length - tail) };
 }

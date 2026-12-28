@@ -61,7 +61,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [save, setSave] = useState<SaveState>({ kind: "saved" });
   const [online, setOnline] = useState(true);
   const [notice, setNotice] = useState("");
-  const [dialog, setDialog] = useState<"conflict" | "new-post" | "new-series" | "shortcuts" | "close" | { tool: "images" | "links"; post: string | null } | { formatted: string } | { history: "saves" | "commits"; first?: string } | null>(null);
+  const [dialog, setDialog] = useState<"conflict" | "new-post" | "new-series" | "shortcuts" | "close" | "outside" | { tool: "images" | "links"; post: string | null } | { formatted: string } | { history: "saves" | "commits"; first?: string } | null>(null);
   const [showList, setShowList] = useStored<boolean>("studio.list", true);
   const [showPreview, setShowPreview] = useStored<boolean>("studio.preview", true);
   const [showProblems, setShowProblems] = useStored<boolean>("studio.problems", false);
@@ -76,6 +76,8 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [showMinimap, setShowMinimap] = useStored<boolean>("studio.minimap", true);
   const [library, setLibrary] = useState(NO_LIBRARY);
   /** Images waiting for a name and a description, one dialog at a time. */
+  /** The text before another program changed the open post. */
+  const [outside, setOutside] = useState<string | null>(null);
   const [images, setImages] = useState<{ file: File; line: number }[]>([]);
   const [share, setShare] = useStored<number>("studio.split", 50);
 
@@ -115,6 +117,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     setText("");
     setShowSource(false);
     setImages([]);
+    setOutside(null);
     setSave({ kind: "saved" });
   }, []);
 
@@ -154,6 +157,8 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
           editor.current?.replace(source);
           setText(source);
         },
+        // After several changes in a row, the way back is still the text from before the first.
+        onOutside: (before) => setOutside((value) => value ?? before),
         isComposing: () => editor.current?.composing ?? false
       });
       session.current = next;
@@ -196,7 +201,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       if (event.type === "project") api.state().then(onReload, () => undefined);
       if (event.type === "file") {
         loadPosts();
-        if (event.path === session.current?.path) session.current.external(event.hash);
+        if (event.path === session.current?.path) session.current.external(event.hash, event.own);
       }
     }, () => {
       setOnline(true);
@@ -534,6 +539,11 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
                   : <><button onClick={() => resolve("mine")}>파일 다시 만들기</button><button onClick={() => resolve("disk")}>글 닫기</button></>}
               </div>
             )}
+            {outside !== null && save.kind !== "conflict" && <div className="banner" role="alert">
+              <p>다른 프로그램이 이 글을 바꿔 바뀐 내용을 불러왔습니다.</p>
+              <button onClick={() => setDialog("outside")}>바뀐 내용 보기</button>
+              <button onClick={() => setOutside(null)}>확인</button>
+            </div>}
             {save.kind === "error" && <div className="banner" role="alert"><p>{save.message} 내용은 화면에 남아 있으며 계속 다시 시도합니다.</p><button onClick={() => void session.current?.flush()}>지금 저장</button></div>}
             <div className="sheet-area" data-minimap={showMinimap} hidden={!current}>
               <div className="sheet" ref={sheet} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 64)}>
@@ -635,6 +645,22 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         </>}>
           <p>빨간 줄은 파일에만, 초록 줄은 내 화면에만 있습니다. 고르지 않은 쪽은 저장 기록에 남습니다.</p>
           <Comparison before={save.disk.source} after={text} />
+        </Dialog>
+      )}
+      {dialog === "outside" && outside !== null && (
+        <Dialog title="다른 프로그램이 바꾼 내용" onClose={() => setDialog(null)} actions={<>
+          <button className="primary" onClick={() => {
+            setOutside(null);
+            setDialog(null);
+          }}>바뀐 내용 쓰기</button>
+          <button onClick={() => {
+            restore(outside);
+            setOutside(null);
+          }}>바뀌기 전으로 되돌리기</button>
+          <button onClick={() => setDialog(null)}>나중에</button>
+        </>}>
+          <p>빨간 줄은 바뀌기 전, 초록 줄은 지금 글에만 있습니다. 되돌려도 지금 글은 저장 기록에 남습니다.</p>
+          <Comparison before={outside} after={text} />
         </Dialog>
       )}
       {typeof dialog === "object" && dialog && "tool" in dialog && (dialog.tool === "images"

@@ -127,7 +127,7 @@ export class Studio {
       if (event === "addDir" || event === "unlinkDir") return;
       const post = path.relative(project.contentDir, file).split(path.sep).join("/");
       if (!post.startsWith("../") && isPostName(path.basename(file))) {
-        void posts.hash(post).then((hash) => this.#emit({ type: "file", path: post, hash }));
+        void posts.changed(post).then(({ hash, own }) => this.#emit({ type: "file", path: post, hash, own }));
       } else {
         this.#emit({ type: "library" });
       }
@@ -150,6 +150,7 @@ export class Studio {
     workspace.checks.close();
     workspace.renderer.close();
     await workspace.publisher.close();
+    await workspace.posts.close();
     await workspace.watcher.close();
   }
 

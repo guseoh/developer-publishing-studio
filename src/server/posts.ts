@@ -12,8 +12,8 @@ import { decode, hashBytes, restoreFormat, toEditorText } from "./text.ts";
 export class PostStore {
   readonly #contentDir: string;
   readonly #snapshots: SnapshotStore;
-  /** Hash of the last content Studio wrote, to recognise content written by others. */
-  readonly #written = new Map<string, string>();
+  /** The last content Studio wrote, to recognise content written by others and to keep what they replaced. */
+  readonly #written = new Map<string, { hash: string; bytes: Buffer }>();
   readonly #queues = new Map<string, Promise<unknown>>();
 
   constructor(contentDir: string, snapshots: SnapshotStore) {
@@ -33,9 +33,28 @@ export class PostStore {
     return posts.sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path));
   }
 
-  async read(post: string): Promise<PostDocument> {
-    const bytes = await readFile(await this.#resolve(post)).catch(missing);
-    return { path: post, source: toEditorText(decode(bytes)), hash: hashBytes(bytes) };
+  read(post: string): Promise<PostDocument> {
+    return this.#serialize(post, async () => {
+      const bytes = await readFile(await this.#resolve(post)).catch(missing);
+      const hash = hashBytes(bytes);
+      await this.#keepReplaced(post, hash);
+      return { path: post, source: toEditorText(decode(bytes)), hash };
+    });
+  }
+
+  /** What a changed file holds now, and whether Studio itself wrote that. Called for every change on disk. */
+  changed(post: string): Promise<{ hash: string | null; own: boolean }> {
+    return this.#serialize(post, async () => {
+      const hash = await this.hash(post);
+      const own = hash !== null && this.#written.get(post)?.hash === hash;
+      await this.#keepReplaced(post, hash);
+      return { hash, own };
+    });
+  }
+
+  /** Leaves the latest text of every post in the history, for changes made while Studio is closed. */
+  async close(): Promise<void> {
+    await Promise.all([...this.#written.keys()].map((post) => this.#serialize(post, () => this.#keepReplaced(post, null))));
   }
 
   /** The real folder of an existing post, for files saved next to it. */
@@ -72,6 +91,7 @@ export class PostStore {
       });
       const currentHash = current ? hashBytes(current) : null;
       if (currentHash !== baseHash) {
+        await this.#keepReplaced(post, currentHash);
         throw new StudioError(409, "conflict", "다른 프로그램이 이 글을 바꿨습니다.", {
           disk: current ? { path: post, source: toEditorText(decode(current)), hash: currentHash } : null
         });
@@ -82,12 +102,25 @@ export class PostStore {
       const hash = hashBytes(bytes);
       if (hash !== currentHash) {
         // Content written by another program is always kept, whatever the interval.
-        if (current) await this.#snapshots.add(post, current, keep || this.#written.get(post) !== currentHash);
+        if (current) await this.#snapshots.add(post, current, keep || this.#written.get(post)?.hash !== currentHash);
         await writeAtomic(file, bytes);
       }
-      this.#written.set(post, hash);
+      this.#written.set(post, { hash, bytes });
       return { path: post, source: toEditorText(bytes.toString("utf8")), hash };
     });
+  }
+
+  /** The history only has what Studio replaced. When another program replaces a file, Studio's own last text goes there too. */
+  async #keepReplaced(post: string, hash: string | null): Promise<void> {
+    const written = this.#written.get(post);
+    if (!written || written.hash === hash) return;
+    try {
+      await this.#snapshots.add(post, written.bytes, true);
+      this.#written.delete(post);
+    } catch (error) {
+      // The post must still open. The next change tries again.
+      console.error("저장 기록을 남기지 못했습니다:", (error as Error).message);
+    }
   }
 
   /** Rejects anything that is not a Markdown post inside the content folder. */

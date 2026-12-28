@@ -83,6 +83,18 @@ export class GitHub {
     return toPull(await this.#api<RawPull>("GET", `/pulls/${number}`));
   }
 
+  async closePull(number: number): Promise<void> {
+    await this.#api("PATCH", `/pulls/${number}`, { state: "closed" });
+  }
+
+  /** The step a failed GitHub Actions check stopped at, when GitHub tells. */
+  async failedStep({ url }: Check): Promise<string | null> {
+    const job = url.match(/\/actions\/runs\/\d+\/job\/(\d+)/)?.[1];
+    if (!job) return null;
+    const { steps } = await this.#api<{ steps?: { name: string; conclusion: string | null }[] }>("GET", `/actions/jobs/${job}`);
+    return steps?.find((step) => step.conclusion === "failure" || step.conclusion === "timed_out")?.name ?? null;
+  }
+
   /** Merges only if the pull request still ends at `head`, the commit that was checked. */
   async merge(number: number, head: string, title: string, message: string): Promise<MergeResult> {
     try {
