@@ -82,6 +82,8 @@ export const test = base.extend<{ onGitHub: boolean; remote: Remote | null; blog
     const studio = await startStudio(blog, [blog.root], env);
     await page.goto(studio.url);
     await page.getByRole("button", { name: "허용하고 열기" }).click();
+    // A test may reload at once, which would cancel the request behind the button.
+    await expect(page.getByRole("navigation", { name: "글 목록" })).toBeVisible();
     await use({
       page, blog, studio,
       open: async (title) => {
