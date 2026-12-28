@@ -15,6 +15,7 @@ import { ImagesDialog } from "./Images.tsx";
 import { type Change, InfoForm, isEditable, isUnfinished, seriesChanges } from "./InfoForm.tsx";
 import { LineCommit } from "./LineCommit.tsx";
 import { LinksDialog } from "./Links.tsx";
+import { MinimapView } from "./MinimapView.tsx";
 import { Menu } from "./Menu.tsx";
 import { imageTargets, linkTargets, suggestImageName } from "./names.ts";
 import { PostList } from "./PostList.tsx";
@@ -68,6 +69,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [showSource, setShowSource] = useState(false);
   const [quoteKey, setQuoteKey] = useStored<boolean>("studio.quoteKey", true);
   const [hideMarks, setHideMarks] = useStored<boolean>("studio.hideMarks", true);
+  const [showMinimap, setShowMinimap] = useStored<boolean>("studio.minimap", true);
   const [library, setLibrary] = useState(NO_LIBRARY);
   /** Images waiting for a name and a description, one dialog at a time. */
   const [images, setImages] = useState<{ file: File; line: number }[]>([]);
@@ -440,6 +442,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
                   { label: "이미지 관리", run: () => openTool("images", current) },
                   { label: "외부 링크 확인", run: () => openTool("links", current) },
                   { label: hideMarks ? "Markdown 기호 모두 보기" : "Markdown 기호 숨기기", run: () => setHideMarks(!hideMarks) },
+                  { label: showMinimap ? "미니맵 숨기기" : "미니맵 보기", run: () => setShowMinimap(!showMinimap) },
                   { label: showSource ? "글 정보 원문 숨기기" : "글 정보 원문 보기", run: () => setShowSource(!showSource) },
                   { label: "단축키", run: () => setDialog("shortcuts") }
                 ]} />
@@ -462,23 +465,26 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
             </div>
           )}
           {save.kind === "error" && <div className="banner" role="alert"><p>{save.message} 내용은 화면에 남아 있으며 계속 다시 시도합니다.</p><button onClick={() => void session.current?.flush()}>지금 저장</button></div>}
-          <div className="sheet" ref={sheet} hidden={!current} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 64)}>
-            <div className="page">
-              {current && <InfoForm
-                key={current} text={text} library={library} posts={posts} issues={infoIssues}
-                open={showInfo} onToggle={() => setShowInfo(!showInfo)}
-                images={imageTargets(library.images, current).filter((image) => image.near).map((image) => image.name)}
-                onChange={changeInfo} onNewSeries={() => setDialog("new-series")} onWrite={() => editor.current?.view.focus()}
-              />}
-              <div className="editor" ref={host} />
+          <div className="sheet-area" data-minimap={showMinimap} hidden={!current}>
+            <div className="sheet" ref={sheet} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 64)}>
+              <div className="page">
+                {current && <InfoForm
+                  key={current} text={text} library={library} posts={posts} issues={infoIssues}
+                  open={showInfo} onToggle={() => setShowInfo(!showInfo)}
+                  images={imageTargets(library.images, current).filter((image) => image.near).map((image) => image.name)}
+                  onChange={changeInfo} onNewSeries={() => setDialog("new-series")} onWrite={() => editor.current?.view.focus()}
+                />}
+                <div className="editor" ref={host} />
+              </div>
             </div>
+            {current && showMinimap && <MinimapView key={current} editor={editor} />}
           </div>
           {!current && <div className="start">
             <h2>무엇을 쓸까요?</h2>
             <p>목록에서 글을 고르거나 새로 시작하세요.</p>
             <button className="primary" onClick={newPost}>새 글 쓰기</button>
           </div>}
-          {showProblems && current && <Problems check={check} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
+          {showProblems && current && <Problems check={check} posts={posts} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
           <div className="notices">
             {runs.map((run) => (
               <button key={run.id} className="run" data-state={run.state} title={run.title} onClick={() => setShown(run.id)}>

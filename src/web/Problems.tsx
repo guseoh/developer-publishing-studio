@@ -1,10 +1,11 @@
-import type { CheckStatus, Issue } from "../shared/types.ts";
+import { lineLabel } from "../shared/lines.ts";
+import type { CheckStatus, Issue, PostSummary } from "../shared/types.ts";
 import { Icon } from "./Icon.tsx";
 import { explain } from "./InfoForm.tsx";
 
-type Props = { check: CheckStatus; current: string | null; onGo: (issue: Issue) => void; onFormat: () => void; onRetry: () => void; onClose: () => void };
+type Props = { check: CheckStatus; posts: PostSummary[]; current: string | null; onGo: (issue: Issue) => void; onFormat: () => void; onRetry: () => void; onClose: () => void };
 
-export function Problems({ check, current, onGo, onFormat, onRetry, onClose }: Props) {
+export function Problems({ check, posts, current, onGo, onFormat, onRetry, onClose }: Props) {
   const mine = check.issues.filter((issue) => issue.file === current);
   const others = check.issues.filter((issue) => issue.file !== current);
   const row = (issue: Issue, showFile: boolean) => (
@@ -12,7 +13,7 @@ export function Problems({ check, current, onGo, onFormat, onRetry, onClose }: P
       <button className="problem" onClick={() => onGo(issue)}>
         <span className={issue.severity === "block" ? "tag-block" : "tag-warn"}>{issue.severity === "block" ? "발행 막힘" : "확인"}</span>
         <span>{explain(issue)}</span>
-        <span className="problem-place">{showFile && `${issue.file} `}{issue.line}줄</span>
+        <span className="problem-place">{showFile && `${issue.file} `}{lineLabel(issue.line, posts.find((entry) => entry.path === issue.file)?.infoLines)}</span>
       </button>
       {issue.fix === "format" && !showFile && <button onClick={onFormat}>포맷 적용</button>}
     </li>

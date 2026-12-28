@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Issue, PostSummary } from "../shared/types.ts";
 import { Icon, Mark } from "./Icon.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
+import { keysOf } from "./shortcuts.ts";
 import { useStored } from "./stored.ts";
 
 type Props = {
@@ -37,7 +38,7 @@ export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, on
     <nav className="posts" aria-label="글 목록">
       <header className="posts-head">
         <Menu label={`블로그 메뉴: ${blog}`} className="posts-blog" align="start" items={menu}><Mark size={22} /><span>{blog}</span><Icon name="chevron" /></Menu>
-        <button className="icon-button" aria-label="글 목록 접기" title="글 목록 접기 (Ctrl+Shift+A)" onClick={onCollapse}><Icon name="sidebar" /></button>
+        <button className="icon-button" aria-label="글 목록 접기" title={`글 목록 접기 (${keysOf("list")})`} onClick={onCollapse}><Icon name="sidebar" /></button>
       </header>
       <div className="posts-tools">
         <button className="new" onClick={onNew}><Icon name="plus" />새 글</button>

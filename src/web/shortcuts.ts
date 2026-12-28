@@ -8,6 +8,8 @@ type Shortcut = {
   label: string;
   /** The physical key. The typed character differs while Hangul input is on. */
   code: string;
+  /** Every shortcut needs Ctrl, except where this is false. */
+  ctrl?: false;
   shift?: boolean;
   alt?: boolean;
   /** Works only while the text editor has the focus. */
@@ -17,8 +19,8 @@ type Shortcut = {
 export const SHORTCUTS: Shortcut[] = [
   { id: "save", label: "지금 저장", code: "KeyS", editor: false },
   { id: "format", label: "포맷", code: "KeyL", alt: true, editor: false },
-  { id: "preview", label: "미리보기 접고 펼치기", code: "KeyQ", editor: false },
-  { id: "list", label: "글 목록 접고 펼치기", code: "KeyA", shift: true, editor: false },
+  { id: "list", label: "글 목록 접고 펼치기", code: "Digit1", ctrl: false, alt: true, editor: false },
+  { id: "preview", label: "미리보기 접고 펼치기", code: "Digit2", ctrl: false, alt: true, editor: false },
   { id: "bold", label: "굵게", code: "KeyB", editor: true },
   { id: "italic", label: "기울임", code: "KeyI", editor: true },
   { id: "inline", label: "인라인 코드", code: "KeyE", editor: true },
@@ -33,13 +35,13 @@ export const SHORTCUTS: Shortcut[] = [
 type Key = Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">;
 
 export function findShortcut(event: Key): Shortcut | undefined {
-  if (!event.ctrlKey && !event.metaKey) return undefined;
-  return SHORTCUTS.find((entry) => entry.code === event.code && event.altKey === Boolean(entry.alt) && event.shiftKey === Boolean(entry.shift));
+  const ctrl = event.ctrlKey || event.metaKey;
+  return SHORTCUTS.find((entry) => ctrl === (entry.ctrl ?? true) && entry.code === event.code && event.altKey === Boolean(entry.alt) && event.shiftKey === Boolean(entry.shift));
 }
 
-export function keyName({ code, alt, shift }: Shortcut): string {
-  const key = { ArrowUp: "↑", ArrowDown: "↓" }[code] ?? code.replace("Key", "");
-  return ["Ctrl", ...(alt ? ["Alt"] : []), ...(shift ? ["Shift"] : []), key].join("+");
+export function keyName({ code, ctrl, alt, shift }: Shortcut): string {
+  const key = { ArrowUp: "↑", ArrowDown: "↓" }[code] ?? code.replace(/^(Key|Digit)/, "");
+  return [...(ctrl === false ? [] : ["Ctrl"]), ...(alt ? ["Alt"] : []), ...(shift ? ["Shift"] : []), key].join("+");
 }
 
 export const keysOf = (id: CommandId): string => keyName(SHORTCUTS.find((entry) => entry.id === id)!);

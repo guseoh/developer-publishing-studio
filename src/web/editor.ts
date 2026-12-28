@@ -10,8 +10,9 @@ import { tags as t } from "@lezer/highlight";
 import type { Issue } from "../shared/types.ts";
 import { assist, contextAt, type Suggestions } from "./assist.ts";
 import { emphasize, leaveQuote, nestingWidth, placeImage, type Plan, quote, type Range, wrap } from "./edits.ts";
-import { byStudio, hiddenInfo, hideInfo, textStart } from "./hidden-info.ts";
+import { byStudio, hiddenInfo, hideInfo, infoEnd, textStart } from "./hidden-info.ts";
 import { liveMarks } from "./live-marks.ts";
+import { Minimap } from "./minimap.ts";
 import type { CommandId } from "./shortcuts.ts";
 
 /** Marks a change that came from the disk, not from typing. */
@@ -26,7 +27,7 @@ const highlight = HighlightStyle.define([
   { tag: t.strikethrough, textDecoration: "line-through" },
   { tag: t.monospace, fontFamily: "var(--font-mono)", fontSize: "0.9em" },
   { tag: [t.link, t.url], color: "var(--link)" },
-  { tag: t.quote, color: "var(--muted)" },
+  { tag: t.quote, color: "var(--ink)" },
   { tag: [t.processingInstruction, t.meta, t.contentSeparator, t.labelName], color: "var(--faint)" },
   { tag: t.definition(t.propertyName), color: "var(--link)" },
   { tag: t.comment, color: "var(--faint)" }
@@ -90,10 +91,19 @@ const phrases = EditorState.phrases.of({
   replace: "바꾸기", "replace all": "모두 바꾸기", close: "닫기", "current match": "현재 결과", "on line": "줄", "replaced $ matches": "$개를 바꿨습니다", Completions: "제안"
 });
 
+/** Counts from the start of the text. The front matter is shown as a form and has no numbers. */
+const textNumbers = lineNumbers({
+  formatNumber: (number, { doc }) => {
+    const end = infoEnd(doc);
+    const text = number - (end ? doc.lineAt(end).number : 0);
+    return text > 0 ? String(text) : "";
+  }
+});
+
 /** Settings shared by the editor and the read-only comparison view. */
 export const baseExtensions: Extension = [
   yamlFrontmatter({ content: markdown({ base: markdownLanguage }) }),
-  syntaxHighlighting(highlight), blogSyntaxPlugin, theme, EditorView.lineWrapping, lineNumbers(), phrases
+  syntaxHighlighting(highlight), blogSyntaxPlugin, theme, EditorView.lineWrapping, textNumbers, phrases
 ];
 
 type Hooks = {
@@ -139,6 +149,7 @@ export class MarkdownEditor {
 
   readonly #sheet: HTMLElement;
   readonly #marks = new Compartment();
+  #minimap: Minimap | null = null;
 
   /** `sheet` is the element that scrolls. */
   constructor(sheet: HTMLElement, parent: HTMLElement, source: string, { onEdit, onLine, onFiles, suggestions }: Hooks) {
@@ -172,6 +183,8 @@ export class MarkdownEditor {
           EditorView.contentAttributes.of({ "aria-label": "Markdown 원문", spellcheck: "false", tabindex: "0" }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((entry) => entry.annotation(fromDisk))) onEdit(update.state.doc.toString());
+            if (update.docChanged) this.#minimap?.refresh();
+            else if (update.geometryChanged) this.#minimap?.redraw();
             if (update.docChanged || update.selectionSet) onLine(update.state.doc.lineAt(update.state.selection.main.head).number);
           })
         ]
@@ -193,11 +206,31 @@ export class MarkdownEditor {
 
   /** The first line on screen, with how far it is scrolled past as a fraction. 1 while the form above still shows. */
   get topLine(): number {
+    return this.#lineAt(0);
+  }
+
+  /** The line at a distance below the top of the sheet. */
+  #lineAt(distance: number): number {
     const { view } = this;
-    const offset = this.#sheet.getBoundingClientRect().top - view.documentTop;
+    const offset = this.#sheet.getBoundingClientRect().top + distance - view.documentTop;
     if (offset <= 0) return 1;
     const block = view.lineBlockAtHeight(offset);
     return view.state.doc.lineAt(block.from).number + Math.min(1, (offset - block.top) / Math.max(1, block.height));
+  }
+
+  /** Draws the text on `canvas` until the returned function is called. */
+  showMinimap(canvas: HTMLCanvasElement): () => void {
+    const { view } = this;
+    const minimap = new Minimap({
+      canvas, view, sheet: this.#sheet,
+      range: () => ({ top: this.#lineAt(0), bottom: this.#lineAt(this.#sheet.clientHeight) }),
+      goTo: (line) => view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(Math.min(line, view.state.doc.lines)).from, { y: "center" }) })
+    });
+    this.#minimap = minimap;
+    return () => {
+      minimap.destroy();
+      if (this.#minimap === minimap) this.#minimap = null;
+    };
   }
 
   /** Runs an editing command. Throws an explanation when it does not fit the selection. */

@@ -1,19 +1,19 @@
 /*
- * The tool stays quiet: slate surfaces, hairlines, and teal only where something
+ * The tool stays quiet: white or black surfaces, hairlines, and teal only where something
  * happens (publish, focus, the cursor). The post itself is the loudest thing here.
  */
 :root {
   color-scheme: light dark;
-  --chrome: light-dark(#eef0f3, #15181c);
-  --bg: light-dark(#ffffff, #1c1f24);
-  --surface: light-dark(#f7f8fa, #22262c);
-  --surface-2: light-dark(#e4e7ec, #2c3139);
-  --ink: light-dark(#2a303a, #d3d8e0);
-  --heading: light-dark(#11161d, #f3f5f8);
-  --muted: light-dark(#565e6b, #a0a8b5);
-  --faint: light-dark(#666e7b, #8b94a2);
-  --border: light-dark(#dde1e7, #2e333b);
-  --control-border: light-dark(#c5cbd4, #414853);
+  --chrome: light-dark(#eef0f3, #0c0c0d);
+  --bg: light-dark(#ffffff, #121213);
+  --surface: light-dark(#f7f8fa, #1b1b1d);
+  --surface-2: light-dark(#e4e7ec, #29292c);
+  --ink: light-dark(#2a303a, #e8e8e8);
+  --heading: light-dark(#11161d, #ffffff);
+  --muted: light-dark(#565e6b, #a8a8ac);
+  --faint: light-dark(#666e7b, #8c8c91);
+  --border: light-dark(#dde1e7, #2b2b2e);
+  --control-border: light-dark(#c5cbd4, #46464b);
   --accent: light-dark(#0a7185, #55b7c9);
   --accent-strong: light-dark(#075766, #86d5e2);
   --accent-soft: light-dark(rgb(10 113 133 / 0.09), rgb(85 183 201 / 0.14));
@@ -24,7 +24,7 @@
   --warn: light-dark(#774607, #ecc27e);
   --warn-soft: light-dark(#faf0de, #382c13);
   --warn-line: light-dark(#cb861b, #d9a34a);
-  --active-line: light-dark(rgb(20 30 45 / 0.035), rgb(255 255 255 / 0.035));
+  --active-line: light-dark(rgb(20 30 45 / 0.035), rgb(255 255 255 / 0.05));
   --selection: light-dark(#cbe6ec, #24505b);
   --selection-match: light-dark(#e5f2f5, #223a42);
   --search: light-dark(#fdeeb5, #56470f);
@@ -142,7 +142,19 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 .status-save[data-state="conflict"], .status-save[data-state="error"] { color: var(--block); font-weight: 600; }
 
 /* The sheet: heading, properties and text scroll together, like the page they become. */
-.sheet { flex: 1; min-height: 0; overflow: auto; }
+.sheet-area { position: relative; flex: 1; min-height: 0; }
+.sheet { height: 100%; overflow: auto; }
+/* The map lies beside the text. The scroll bar stays at the edge. */
+.minimap {
+  position: absolute; top: 0; right: 14px; width: 112px; height: 100%; cursor: default; touch-action: none;
+  --map-text: light-dark(rgb(42 48 58 / 0.9), rgb(232 232 232 / 0.9)); --map-heading: var(--heading); --map-quote: var(--faint);
+  --map-code: light-dark(#0a7185, #7accdb); --map-image: light-dark(#8a530b, #ecc27e); --map-box: light-dark(rgb(20 30 45 / 0.07), rgb(255 255 255 / 0.09));
+}
+.sheet-area[data-minimap="true"] .sheet { padding-right: 116px; }
+@container writing (max-width: 540px) {
+  .minimap { display: none; }
+  .sheet-area[data-minimap="true"] .sheet { padding-right: 0; }
+}
 .page { max-width: calc(780px + var(--margin)); margin: 0 auto; padding: 22px 34px 0 0; }
 .editor { min-height: 60vh; }
 .start { display: grid; flex: 1; place-content: center; justify-items: start; gap: 8px; padding: 24px; }
