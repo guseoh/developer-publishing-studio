@@ -91,7 +91,11 @@ sealed class StudioWindow : Form
         try
         {
             Task<string> address = StartServer();
-            CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"));
+            CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions();
+            int port;
+            // Only for tests, which drive the window through this port.
+            if (Int32.TryParse(Environment.GetEnvironmentVariable("STUDIO_DEBUG_PORT"), out port)) options.AdditionalBrowserArguments = "--remote-debugging-port=" + port;
+            CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"), options);
             await view.EnsureCoreWebView2Async(environment);
             CoreWebView2 web = view.CoreWebView2;
             web.Settings.IsStatusBarEnabled = false;

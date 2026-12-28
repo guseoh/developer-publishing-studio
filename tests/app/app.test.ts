@@ -29,7 +29,7 @@ before(async () => {
 after(() => blog?.remove());
 
 const open = () => {
-  const child = spawn(exe, { env: { ...process.env, STUDIO_DATA_DIR: blog.data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: "ignore" });
+  const child = spawn(exe, { env: { ...process.env, STUDIO_DATA_DIR: blog.data, STUDIO_DEBUG_PORT: String(PORT) }, stdio: "ignore" });
   return { child, exited: new Promise<number | null>((resolve) => child.once("exit", resolve)) };
 };
 
@@ -66,7 +66,6 @@ test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, t
   } catch (error) {
     picture("failed");
     console.log(await readFile(path.join(blog.data, "app.log"), "utf8").catch(() => "app.log 없음"));
-    console.log(powershell("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Select-Object -First 1 -ExpandProperty CommandLine; Get-NetTCPConnection -State Listen | Where-Object LocalPort -gt 4000 | Format-Table LocalAddress,LocalPort,OwningProcess | Out-String"));
     throw error;
   } finally {
     app.child.kill();
