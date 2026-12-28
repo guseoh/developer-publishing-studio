@@ -4,13 +4,14 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { yamlFrontmatter } from "@codemirror/lang-yaml";
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, EditorSelection, EditorState, type Extension, Prec, Transaction } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, type Extension, Prec, Transaction } from "@codemirror/state";
 import { Decoration, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, MatchDecorator, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import type { Issue } from "../shared/types.ts";
 import { assist, contextAt, type Suggestions } from "./assist.ts";
 import { emphasize, leaveQuote, nestingWidth, placeImage, type Plan, quote, type Range, wrap } from "./edits.ts";
 import { byStudio, hiddenInfo, hideInfo, textStart } from "./hidden-info.ts";
+import { liveMarks } from "./live-marks.ts";
 import type { CommandId } from "./shortcuts.ts";
 
 /** Marks a change that came from the disk, not from typing. */
@@ -136,6 +137,7 @@ export class MarkdownEditor {
   readonly view: EditorView;
 
   readonly #sheet: HTMLElement;
+  readonly #marks = new Compartment();
 
   /** `sheet` is the element that scrolls. */
   constructor(sheet: HTMLElement, parent: HTMLElement, source: string, { onEdit, onFiles, suggestions }: Hooks) {
@@ -145,7 +147,7 @@ export class MarkdownEditor {
       state: EditorState.create({
         doc: source,
         extensions: [
-          baseExtensions, onSheet, hiddenInfo, history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
+          baseExtensions, onSheet, hiddenInfo, this.#marks.of([]), history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
           highlightSelectionMatches(), search({ top: true }), lintGutter(), indentUnit.of("  "), assist(suggestions),
           Prec.highest(keymap.of([{ key: "Enter", run: endQuote }])),
           keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, { key: "Tab", run: indentItem, shift: indentLess }]),
@@ -262,6 +264,11 @@ export class MarkdownEditor {
   /** Shows the front matter only in the form above the text, or as text too. */
   hideInfo(wanted: boolean): void {
     hideInfo(this.view, wanted);
+  }
+
+  /** Hides Markdown marks outside the lines being edited. */
+  hideMarks(wanted: boolean): void {
+    this.view.dispatch({ effects: this.#marks.reconfigure(wanted ? liveMarks : []) });
   }
 
   /** Returns false for a line of the hidden front matter, which has no place on screen. */

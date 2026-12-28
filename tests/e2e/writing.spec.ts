@@ -110,6 +110,35 @@ test("미리보기는 저장을 기다리지 않고, 바뀐 곳만 다시 그린
   await expect(stage).toContainText("두 번째 본문");
 });
 
+test("쓰지 않는 줄의 Markdown 기호를 숨기고 파일은 그대로 둔다", async ({ desk: { page, blog, open } }) => {
+  const source = post("하나", "**굵은** 글과 [[둘|다른 글]]\n\n> 인용\n\n- 항목 `코드`\n\n끝");
+  await writeFile(blog.file("jpa/one.md"), source);
+  await open("하나");
+  const line = (text: string) => page.locator(".cm-line").filter({ hasText: text });
+  await expect(line("글과")).toHaveText("굵은 글과 다른 글");
+  await expect(line("인용")).toHaveText("인용");
+  await expect(line("항목")).toHaveText("• 항목 코드");
+  expect(await violations(page)).toEqual([]);
+
+  // Marks come back once the mouse is up, so that the text does not move while selecting.
+  await line("글과").hover({ position: { x: 14, y: 14 } });
+  await page.mouse.down();
+  await expect(page.getByRole("textbox", { name: "Markdown 원문" })).toBeFocused();
+  await expect(line("글과")).toHaveText("굵은 글과 다른 글");
+  await page.mouse.up();
+  await expect(line("글과")).toHaveText("**굵은** 글과 [[둘|다른 글]]");
+  await page.keyboard.press("ArrowDown");
+  await expect(line("글과")).toHaveText("굵은 글과 다른 글");
+  await page.keyboard.press("ArrowDown");
+  await expect(line("인용")).toHaveText("> 인용");
+
+  await more(page, "Markdown 기호 모두 보기");
+  await expect(line("글과")).toHaveText("**굵은** 글과 [[둘|다른 글]]");
+  await page.reload();
+  await expect(line("항목")).toHaveText("- 항목 `코드`");
+  expect(await readFile(blog.file("jpa/one.md"), "utf8")).toBe(source);
+});
+
 test("카테고리를 접으면 다시 열어도 접혀 있고, 검색하면 펼쳐진다", async ({ desk: { page, open } }) => {
   await open("하나");
   const list = page.getByRole("navigation", { name: "글 목록" });
