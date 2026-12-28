@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { baseExtensions } from "../../src/web/editor.ts";
 import { buildMarks } from "../../src/web/live-marks.ts";
 
 /** What is left on screen. "•" stands for a drawn bullet. */
 function visible(doc: string, cursor?: number): string {
-  const state = EditorState.create({ doc, extensions: baseExtensions, selection: { anchor: cursor ?? 0 } });
-  ensureSyntaxTree(state, doc.length, 5000);
+  let state = EditorState.create({ doc, extensions: baseExtensions, selection: { anchor: cursor ?? 0 } });
+  const tree = ensureSyntaxTree(state, doc.length, 5000);
+  assert.ok(tree, "문서 전체를 파싱하지 못했습니다.");
+  // Apply the completed parser tree to the immutable EditorState.
+  state = state.update({}).state;
+  assert.equal(syntaxTree(state).length, doc.length);
   let result = "";
   let end = 0;
   buildMarks(state, [{ from: 0, to: doc.length }], cursor !== undefined).between(0, doc.length, (from, to, value) => {
@@ -37,4 +41,9 @@ test("커서가 있는 줄은 원문 그대로 보인다", () => {
   const source = "**가**\n**나**\n**다**";
   assert.equal(visible(source, source.indexOf("나")), "가\n**나**\n다");
   assert.equal(visible(source, 0), "**가**\n나\n다");
+});
+
+test("긴 문서도 파싱이 끝난 상태로 목록 기호를 검증한다", () => {
+  const item = "- 가\n  * 나\n1. 다\n\n";
+  assert.equal(visible(item.repeat(1200)).match(/•/g)?.length, 2400);
 });
