@@ -30,6 +30,8 @@ type Entry = {
   local: [string, string | null][];
   branch?: string;
   commit?: string;
+  /** The commit the branch on GitHub ends at. */
+  pushed?: string;
   merged?: string;
 };
 type Stored = { entries: Entry[]; /** Last published version of each file. */ published: Record<string, string> };
@@ -147,15 +149,40 @@ export class Publisher {
     return entry.run;
   }
 
-  /** Stops before anything was pushed, or stops watching what is already on GitHub. */
-  async cancel(id: string): Promise<void> {
+  /** Stops before anything was pushed, or stops watching what is already on GitHub. `closePull` takes that back, too. */
+  async cancel(id: string, { closePull = false } = {}): Promise<void> {
     const entry = this.#entry(id);
+    if (closePull) {
+      if (entry.run.state !== "failed" || entry.merged) throw new StudioError(409, "publishing", "지금은 PR을 닫을 수 없는 상태입니다.");
+      if (await this.#withdraw(entry)) this.#drop(entry);
+      return;
+    }
     const { state, step } = entry.run;
     if (state === "running" && !["check", "build"].includes(step)) throw new StudioError(409, "publishing", "이미 GitHub에 올렸습니다. 멈추려면 GitHub에서 PR을 닫아 주세요.");
     const updating = entry.commit && (state === "review" || state === "running");
     await this.#stop(id);
     if (updating) this.#notUpdated(entry);
     else this.#drop(entry);
+  }
+
+  /** Closes the pull request and deletes the branch. False when it turns out to be merged already. */
+  async #withdraw(entry: Entry): Promise<boolean> {
+    const { run, branch } = entry;
+    if (!branch) return true;
+    const github = await this.#connect();
+    const pull = run.pull ? await github.pull(run.pull.number) : await github.findPull(branch);
+    if (pull?.merged) {
+      this.#merged(entry, pull.merged);
+      this.#drive(entry);
+      return false;
+    }
+    const ours = entry.pushed ?? entry.commit!;
+    if (pull?.open) {
+      if (pull.head !== ours) throw new StudioError(409, "publishing", "PR에 Studio가 올리지 않은 커밋이 있어 닫지 않았습니다. GitHub에서 확인해 주세요.");
+      await github.closePull(pull.number);
+    }
+    if (!await this.#deleteBranch(branch, ours)) throw new StudioError(502, "git", `GitHub의 ${branch} 브랜치를 지우지 못했습니다. 다시 시도해 주세요.`);
+    return true;
   }
 
   /** The post as it is on the main branch, and as it will be. */
@@ -381,11 +408,11 @@ export class Publisher {
 
   async #push(entry: Entry, signal: AbortSignal): Promise<void> {
     await this.#git.push(entry.commit!, entry.branch!, signal);
-    await this.#clearDraft(entry);
-    this.#update(entry, { step: "pull", state: "running" });
+    entry.pushed = entry.commit!;
+    this.#update(entry, { step: "pull", state: "running", pushed: true });
   }
 
-  /** The post is public from here on, so the local file stops being a draft too. */
+  /** The post was merged, so the local file stops being a draft too. */
   async #clearDraft(entry: Entry): Promise<void> {
     try {
       const { source, hash } = await this.#posts.read(entry.run.post);
@@ -422,9 +449,11 @@ export class Publisher {
       const relevant = required.length ? checks.filter((check) => required.includes(check.name)) : checks;
       const failed = relevant.find((check) => check.state === "failed");
       if (failed) {
+        const step = await github.failedStep(failed).catch(() => null);
+        signal.throwIfAborted();
         return this.#update(entry, {
           state: "failed", retry: ["prepare", "resume"], link: { label: "실패한 검사 보기", url: failed.url || pull.url },
-          message: `GitHub 검사(${failed.name})에 실패해 병합하지 않았습니다. 글을 고쳐 다시 확인하면 같은 PR에 올립니다.`
+          message: `GitHub 검사(${failed.name})에 실패해 병합하지 않았습니다.${step ? ` 실패한 단계: ${step}.` : ""}\n글 검사와 빌드는 이 컴퓨터에서 통과했으므로 글이 아니라 블로그의 테스트가 원인일 수 있습니다. 글이나 블로그를 고친 뒤 다시 확인하면 같은 PR에 올립니다.`
         });
       }
       if (relevant.length >= Math.max(1, required.length) && relevant.every((check) => check.state === "passed")) {
@@ -467,7 +496,8 @@ export class Publisher {
       // A closed pull request is not reused.
       delete entry.commit;
       delete entry.branch;
-      const { pull: _pull, ...run } = entry.run;
+      delete entry.pushed;
+      const { pull: _pull, pushed: _pushed, ...run } = entry.run;
       entry.run = run;
       this.#update(entry, { state: "failed", message: "PR이 병합되지 않고 닫혔습니다. 발행되지 않았습니다.", link, retry: ["prepare"] });
     } else if (pull.head !== entry.commit) {
@@ -492,6 +522,7 @@ export class Publisher {
 
   #merged(entry: Entry, commit: string): void {
     entry.merged = commit;
+    delete entry.run.pushed;
     for (const [file, blob] of entry.blobs) {
       if (blob) this.#stored.published[file] = blob;
       else delete this.#stored.published[file];
@@ -522,11 +553,9 @@ export class Publisher {
   async #tidy(entry: Entry, signal: AbortSignal): Promise<void> {
     if (!entry.branch) return;
     const branch = entry.branch;
-    const kept = await this.#git.deleteRemoteBranch(branch, entry.commit!).then(() => false, async () => {
-      const left = await this.#git.run(["ls-remote", "--heads", "origin", `refs/heads/${branch}`], { signal }).catch(() => "");
-      return left.trim() !== "";
-    });
-    if (kept) this.#note(entry, `GitHub의 ${branch} 브랜치를 지우지 못했습니다.`);
+    // Before the main branch is brought up to date: that needs the same text here as there.
+    await this.#clearDraft(entry);
+    if (!await this.#deleteBranch(branch, entry.commit!)) this.#note(entry, `GitHub의 ${branch} 브랜치를 지우지 못했습니다.`);
     const reason = await this.#git.fetch(entry.mainBranch, signal)
       .then(() => this.#git.catchUp(entry.mainBranch, new Map(entry.blobs), (file) => this.#localBlob(file)))
       .catch((error: Error) => error.message);
@@ -534,6 +563,12 @@ export class Publisher {
     if (reason) this.#note(entry, `이 컴퓨터의 ${entry.mainBranch}은 최신으로 맞추지 않았습니다. ${reason}`);
     delete entry.branch;
     this.#save();
+  }
+
+  /** False when the branch is still there, or when nobody can tell. */
+  #deleteBranch(branch: string, commit: string): Promise<boolean> {
+    return this.#git.deleteRemoteBranch(branch, commit).then(() => true, () =>
+      this.#git.run(["ls-remote", "--heads", "origin", `refs/heads/${branch}`]).then((left) => left.trim() === "", () => false));
   }
 
   async #deployedCommit(signal: AbortSignal): Promise<string | null> {

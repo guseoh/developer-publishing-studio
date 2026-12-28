@@ -61,6 +61,7 @@ function answer(folder: string, args: string[], input: string): { code: number; 
       return ok({ check_runs: [{ ...run, id: 3, status: "completed", conclusion: "failure" }, run, { ...run, id: 8, name: "other", status: "queued", conclusion: null }] });
     }
     if (route === "/actions/runs") return ok({ workflow_runs: [] });
+    if (route === "/actions/jobs/7") return ok({ steps: [{ name: "Check content", conclusion: "success" }, { name: "Run browser checks", conclusion: "failure" }, { name: "Smoke test", conclusion: "skipped" }] });
     if (route === "/pulls" && method === "GET") return ok(state.pulls.filter((pull) => pull.state === "open" && `test:${pull.branch}` === parameters.get("head")).map(show));
     if (route === "/pulls" && method === "POST") {
       const { title, body, head: branch } = JSON.parse(input) as { title: string; body: string; head: string };
@@ -78,6 +79,11 @@ function answer(folder: string, args: string[], input: string): { code: number; 
       mergePull(origin, pull, wanted.commit_title);
       writeState(folder, state);
       return ok({ sha: pull.sha, merged: true });
+    }
+    if (method === "PATCH") {
+      pull.head = show(pull).head.sha;
+      pull.state = (JSON.parse(input) as { state: string }).state;
+      writeState(folder, state);
     }
     return ok(show(pull));
   };

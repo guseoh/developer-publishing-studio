@@ -155,6 +155,8 @@ test("GitHub 검사에 실패하면 병합하지 않고, 고치면 같은 PR에 
   const failed = await reaches("failed");
   assert.equal(failed.step, "validate");
   assert.match(failed.link?.url ?? "", /actions\/runs/);
+  assert.match(failed.message ?? "", /실패한 단계: Run browser checks\./);
+  assert.match(await local("jpa/new.md"), /draft: true/, "병합하기 전에는 초안이다");
   assert.equal(remote.origin("rev-parse", "main"), main);
 
   // The main branch moves on meanwhile, in a file this post does not touch.
@@ -168,6 +170,47 @@ test("GitHub 검사에 실패하면 병합하지 않고, 고치면 같은 PR에 
   assert.equal(remote.state().pulls.length, 1);
   assert.match(remote.origin("show", `main:${FILE}`), /고침/);
   assert.match(remote.origin("show", "main:src/content/blog/jpa/other.md"), /원격/);
+});
+
+test("실패한 발행은 PR을 닫고 브랜치까지 지우거나, 기록만 지운다", async () => {
+  remote.change({ check: "failure" });
+  const fail = async () => {
+    const run = await review();
+    await publisher.approve(run.id, run.commitMessage);
+    return reaches("failed", "validate");
+  };
+  const first = await fail();
+  assert.equal(first.pushed, true);
+  await publisher.cancel(first.id, { closePull: true });
+  assert.deepEqual(publisher.runs, []);
+  assert.equal(remote.state().pulls[0]?.state, "closed");
+  assert.equal(remote.origin("branch", "--list"), "* main");
+  assert.match(await local("jpa/new.md"), /draft: true/);
+
+  const second = await fail();
+  await publisher.cancel(second.id);
+  assert.deepEqual(publisher.runs, []);
+  assert.equal(remote.state().pulls[1]?.state, "open");
+  assert.match(remote.origin("branch", "--list"), /post\/new-/);
+});
+
+test("닫으려는 PR이 그 사이 바뀌었으면 지우지 않는다", async () => {
+  remote.change({ check: "failure" });
+  const run = await review();
+  await publisher.approve(run.id, run.commitMessage);
+  await reaches("failed", "validate");
+  const { branch } = remote.state().pulls[0]!;
+  const ours = remote.origin("rev-parse", branch);
+  remote.origin("update-ref", `refs/heads/${branch}`, remote.origin("commit-tree", `${branch}^{tree}`, "-p", branch, "-m", "남의 커밋"));
+  await assert.rejects(publisher.cancel(run.id, { closePull: true }), /올리지 않은 커밋/);
+  assert.equal(remote.state().pulls[0]?.state, "open");
+  assert.equal(publisher.runs.length, 1);
+
+  remote.origin("update-ref", `refs/heads/${branch}`, ours);
+  remote.merge(1);
+  await publisher.cancel(run.id, { closePull: true });
+  await reaches("done");
+  assert.doesNotMatch(await local("jpa/new.md"), /draft/);
 });
 
 test("다시 시작하면 이어서 기다리고, 병합은 다시 확인받는다", async () => {
@@ -249,6 +292,8 @@ test("PR을 닫거나 다른 커밋을 올리면 병합하지 않는다", async 
   const closed = await reaches("failed");
   assert.match(closed.message ?? "", /닫혔습니다/);
   assert.equal(closed.pull, undefined);
+  assert.equal(closed.pushed, undefined);
+  assert.match(await local("jpa/new.md"), /draft: true/);
 });
 
 test("연결이 끊기면 기다렸다가 이어서 진행한다", async () => {

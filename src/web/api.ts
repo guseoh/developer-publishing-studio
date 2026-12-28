@@ -65,7 +65,7 @@ export const api = {
   publish: (post: string) => request<PublishRun>("POST", "/api/publish", { post }),
   approvePublish: (id: string, message: string) => request<PublishRun>("POST", `/api/publish/${id}/approve`, { message }),
   resumePublish: (id: string) => request<PublishRun>("POST", `/api/publish/${id}/resume`),
-  cancelPublish: (id: string) => request<unknown>("POST", `/api/publish/${id}/cancel`),
+  cancelPublish: (id: string, closePull = false) => request<unknown>("POST", `/api/publish/${id}/cancel`, { closePull }),
   publishComparison: (id: string) => request<{ before: string; after: string }>("GET", `/api/publish/${id}/comparison`)
 };
 

@@ -168,8 +168,8 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
 
   app.post<{ Params: { id: string } }>("/api/publish/:id/resume", async (request) => studio.workspace.publisher.resume(request.params.id));
 
-  app.post<{ Params: { id: string } }>("/api/publish/:id/cancel", async (request) => {
-    await studio.workspace.publisher.cancel(request.params.id);
+  app.post<{ Params: { id: string }; Body: { closePull: boolean } }>("/api/publish/:id/cancel", { schema: body({ closePull: { type: "boolean" } }) }, async (request) => {
+    await studio.workspace.publisher.cancel(request.params.id, request.body);
     return { ok: true };
   });
 

@@ -191,6 +191,28 @@ test("동시에 고친 글은 비교해서 고르고, 버린 쪽도 기록에서
   await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${post("하나")}내 문장`);
 });
 
+test("다른 프로그램이 바꾸면 알리고, 바뀌기 전 글로 되돌린다", async ({ desk: { page, blog, open, type } }) => {
+  await open("하나");
+  await type("마지막 문장");
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toContain("마지막 문장");
+  await expect(page.locator(".status-save")).toHaveText("저장됨");
+  await writeFile(blog.file("jpa/one.md"), post("하나", "밖에서 고친 본문"));
+  const banner = page.getByRole("alert").filter({ hasText: "다른 프로그램이 이 글을 바꿔" });
+  await expect(banner).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Markdown 원문" })).toContainText("밖에서 고친 본문");
+  await more(page, "저장 기록");
+  await expect(page.getByRole("dialog", { name: "저장 기록" })).toContainText("마지막 문장");
+  await page.getByRole("button", { name: "닫기", exact: true }).click();
+
+  await banner.getByRole("button", { name: "바뀐 내용 보기" }).click();
+  const dialog = page.getByRole("dialog", { name: "다른 프로그램이 바꾼 내용" });
+  await expect(dialog).toContainText("마지막 문장");
+  expect(await violations(page)).toEqual([]);
+  await dialog.getByRole("button", { name: "바뀌기 전으로 되돌리기" }).click();
+  await expect(banner).toHaveCount(0);
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${post("하나")}마지막 문장`);
+});
+
 test("파일이 삭제되면 알리고 다시 만들 수 있다", async ({ desk: { page, blog, open } }) => {
   await open("하나");
   await rm(blog.file("jpa/one.md"));

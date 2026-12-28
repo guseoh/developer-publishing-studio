@@ -39,6 +39,8 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
   const [comparison, setComparison] = useState<{ before: string; after: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** Asks what to do with the pull request before the record of it goes. */
+  const [leaving, setLeaving] = useState(false);
   const reviewing = run.state === "review";
   useEffect(() => setMessage(run.commitMessage), [run.commitMessage]);
   useEffect(() => {
@@ -57,6 +59,9 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
     request.then(after, (reason: Error) => setError(reason.message)).finally(() => setBusy(false));
   };
   const discard = () => send(api.cancelPublish(run.id), onClose);
+  const pushed = run.state === "failed" && run.step !== "deploy" && Boolean(run.pushed || run.pull);
+  const asking = leaving && pushed;
+  const remains = run.pull ? `PR #${run.pull.number}` : "브랜치";
   const early = run.step === "check" || run.step === "build";
   const close = <button key="close" onClick={onClose}>닫기</button>;
 
@@ -72,15 +77,20 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
       run.retry?.includes("prepare") && <button key="again" className="primary" disabled={busy} onClick={onPrepare}>글을 다시 확인하기</button>,
       run.retry?.includes("resume") && <button key="retry" className={run.retry.includes("prepare") ? undefined : "primary"} disabled={busy} onClick={() => send(api.resumePublish(run.id))}>이 단계 다시 하기</button>,
       close,
-      <button key="stop" disabled={busy} onClick={discard}>기록 지우기</button>
+      <button key="stop" disabled={busy} onClick={pushed ? () => setLeaving(true) : discard}>기록 지우기</button>
     ],
     done: [<button key="close" className="primary" disabled={busy} onClick={discard}>확인</button>]
   }[run.state];
 
   return (
-    <Dialog title={TITLES[run.state]} onClose={onClose} wide={reviewing} actions={actions}>
+    <Dialog title={asking ? "GitHub에 올린 것도 지울까요?" : TITLES[run.state]} onClose={onClose} wide={reviewing} actions={asking ? [
+      <button key="close" className="primary" disabled={busy} onClick={() => send(api.cancelPublish(run.id, true), onClose)}>{run.pull ? "PR 닫고 지우기" : "브랜치도 지우기"}</button>,
+      <button key="keep" disabled={busy} onClick={discard}>기록만 지우기</button>,
+      <button key="back" disabled={busy} onClick={() => setLeaving(false)}>돌아가기</button>
+    ] : actions}>
       <div className="publish">
         <p className="publish-post">{run.title}</p>
+        {asking && <p>{remains}에 올린 글은 병합하지 않았어도 누구나 볼 수 있습니다. 기록만 지우면 GitHub에 그대로 남고, 다시 발행할 때 PR이 하나 더 생깁니다. 이 컴퓨터의 글은 어느 쪽이든 그대로입니다.</p>}
         {run.message && <p className={run.state === "failed" ? "publish-message failed" : "publish-message"} role={run.state === "failed" ? "alert" : undefined}>{run.message}</p>}
         {error && <p className="publish-message failed" role="alert">{error}</p>}
         {run.link && <p><a className={run.state === "done" ? "strong" : undefined} href={run.link.url} target="_blank" rel="noreferrer">{run.link.label}</a></p>}

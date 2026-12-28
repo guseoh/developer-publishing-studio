@@ -29,12 +29,13 @@ test("초안 하나를 Studio만으로 발행한다", async ({ desk, remote }) =
   // Writing goes on while GitHub is checking.
   await sheet.getByRole("button", { name: "닫기" }).click();
   await expect(page.getByRole("button", { name: "발행 중: GitHub 검사" })).toBeVisible();
-  await expect(page.locator(".pane-head .tag-draft")).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "Markdown 원문" })).not.toContainText("draft: true");
-  await open("하나");
-  await type("다른 글");
+  await expect(page.locator(".pane-head .tag-draft")).toBeVisible();
 
   remote!.change({ check: "success" });
+  await expect(page.locator(".pane-head .tag-draft")).toHaveCount(0);
+  await expect(page.getByText("다른 프로그램이 이 글을 바꿔")).toHaveCount(0);
+  await open("하나");
+  await type("다른 글");
   await page.getByRole("button", { name: "발행 완료" }).click();
   await expect(sheet.getByRole("link", { name: "글 보기" })).toHaveAttribute("href", /\/blog\/security\/two\/$/);
   await sheet.getByRole("button", { name: "확인" }).click();
@@ -82,4 +83,22 @@ test("새로고침해도 발행 상태가 남고, 검사 실패는 고쳐서 같
   await sheet.getByRole("button", { name: "발행하기" }).click();
   await expect(sheet.getByRole("heading", { name: "발행했습니다" })).toBeVisible();
   expect(remote!.state().pulls).toHaveLength(1);
+});
+
+test("실패한 발행을 지울 때 PR도 닫을지 묻는다", async ({ desk, remote }) => {
+  const { page, open } = desk;
+  remote!.change({ check: "failure" });
+  await open("둘");
+  await page.getByRole("button", { name: "발행", exact: true }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: "발행하기" }).click();
+  await expect(sheet.getByRole("alert")).toContainText("실패한 단계: Run browser checks");
+  await sheet.getByRole("button", { name: "기록 지우기" }).click();
+  await expect(sheet).toContainText("PR #1에 올린 글은");
+  expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations.map((violation) => violation.id)).toEqual([]);
+  await sheet.getByRole("button", { name: "PR 닫고 지우기" }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(remote!.state().pulls[0]?.state).toBe("closed");
+  expect(remote!.origin("branch", "--list")).toBe("* main");
+  await expect(page.locator(".pane-head .tag-draft")).toBeVisible();
 });
