@@ -1,4 +1,4 @@
-import type { CheckStatus, ExternalLink, ImageList, Library, PostDocument, PostSummary, PublishRun, RenamePlan, Series, Snapshot, NumberedEvent, StudioState } from "../shared/types.ts";
+import type { Blame, CheckStatus, CommitList, ExternalLink, ImageList, Library, PostDocument, PostSummary, PublishRun, RenamePlan, Series, Snapshot, NumberedEvent, StudioState } from "../shared/types.ts";
 import { ConflictError } from "./document-session.ts";
 
 export class ApiError extends Error {
@@ -56,6 +56,9 @@ export const api = {
   snapshots: (path: string) => request<Snapshot[]>("GET", `/api/snapshots/${encode(path)}`),
   snapshot: (path: string, id: string) => request<{ source: string }>("GET", `/api/snapshot/${encodeURIComponent(id)}/${encode(path)}`),
   keep: (path: string, source: string) => request<unknown>("POST", `/api/snapshots/${encode(path)}`, { source }),
+  commits: (path: string) => request<CommitList>("GET", `/api/commits/${encode(path)}`),
+  commit: (path: string, id: string) => request<{ source: string; before: string }>("GET", `/api/commit/${id}/${encode(path)}`),
+  blame: (path: string, source: string) => request<Blame>("POST", `/api/blame/${encode(path)}`, { source }),
   format: (source: string) => request<{ source: string }>("POST", "/api/format", { source }),
   check: () => request<CheckStatus>("POST", "/api/check"),
   render: (path: string, source: string) => request<{ html: string }>("POST", `/api/render/${encode(path)}`, { source }),

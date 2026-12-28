@@ -131,7 +131,10 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 .pane-actions > button.primary { height: 32px; margin-left: 8px; padding: 0 16px; }
 .status { display: flex; align-items: center; gap: 6px; flex: none; height: 30px; padding: 0 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .status-save { min-width: 52px; padding-left: 6px; }
-.status-letters { margin-left: auto; font-variant-numeric: tabular-nums; }
+.line-commit { display: flex; gap: 7px; min-width: 0; height: 24px; padding: 0 8px; align-items: center; font-weight: 400; }
+.line-commit > span:first-child { flex: none; }
+.line-commit-subject { overflow: hidden; color: var(--ink); text-overflow: ellipsis; }
+.status-letters { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
 .problems-button { gap: 5px; height: 24px; padding: 0 8px; }
 .problems-button .icon { width: 14px; height: 14px; }
 .problems-button[aria-pressed="true"] { background: var(--surface-2); color: var(--heading); }
@@ -283,6 +286,14 @@ dialog footer button:not(.primary) { border-color: var(--control-border); }
 .history { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px; min-height: 0; }
 .history ul { overflow: auto; max-height: 54vh; }
 .history li button { justify-content: start; width: 100%; text-align: left; font-size: 13px; }
+.history li button > span { overflow-wrap: anywhere; }
+.history li small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.history:has(small) { grid-template-columns: 250px minmax(0, 1fr); }
+.history:has(small) li button { display: grid; gap: 2px; height: auto; padding: 7px 10px; }
+.history-view { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.history-view button { padding: 5px 12px; font-size: 13px; }
+.history-view button[aria-pressed="true"] { background: var(--surface-2); color: var(--heading); font-weight: 600; }
+.history-view .hint { margin-left: 10px; }
 .history li button[aria-pressed="true"] { background: var(--accent-soft); font-weight: 600; }
 
 /* Images and links */

@@ -42,6 +42,17 @@ export class PostStore {
     return path.dirname(await this.#resolve(post));
   }
 
+  /** The real file of an existing post. */
+  async locate(post: string): Promise<{ file: string }> {
+    return { file: await this.#resolve(post) };
+  }
+
+  /** The bytes saving `source` would write, without writing them. */
+  async encode(post: string, source: string): Promise<{ file: string; bytes: Buffer }> {
+    const file = await this.#resolve(post);
+    return { file, bytes: Buffer.from(restoreFormat(decode(await readFile(file).catch(missing)), source.replace(/\r\n?/g, "\n")), "utf8") };
+  }
+
   async hash(post: string): Promise<string | null> {
     return readFile(path.join(this.#contentDir, post)).then(hashBytes, () => null);
   }

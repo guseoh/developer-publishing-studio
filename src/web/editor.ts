@@ -98,6 +98,7 @@ export const baseExtensions: Extension = [
 
 type Hooks = {
   onEdit: (text: string) => void;
+  onLine: (line: number) => void;
   onFiles: (files: File[]) => void;
   suggestions: () => Suggestions;
 };
@@ -140,7 +141,7 @@ export class MarkdownEditor {
   readonly #marks = new Compartment();
 
   /** `sheet` is the element that scrolls. */
-  constructor(sheet: HTMLElement, parent: HTMLElement, source: string, { onEdit, onFiles, suggestions }: Hooks) {
+  constructor(sheet: HTMLElement, parent: HTMLElement, source: string, { onEdit, onLine, onFiles, suggestions }: Hooks) {
     this.#sheet = sheet;
     this.view = new EditorView({
       parent,
@@ -171,6 +172,7 @@ export class MarkdownEditor {
           EditorView.contentAttributes.of({ "aria-label": "Markdown 원문", spellcheck: "false", tabindex: "0" }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((entry) => entry.annotation(fromDisk))) onEdit(update.state.doc.toString());
+            if (update.docChanged || update.selectionSet) onLine(update.state.doc.lineAt(update.state.selection.main.head).number);
           })
         ]
       })

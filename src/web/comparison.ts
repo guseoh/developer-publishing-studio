@@ -12,7 +12,8 @@ export function showComparison(parent: HTMLElement, before: string, after: strin
       extensions: [
         baseExtensions, EditorState.readOnly.of(true), EditorView.editable.of(false),
         EditorView.contentAttributes.of({ "aria-label": "바뀐 내용", tabindex: "0" }),
-        unifiedMergeView({ original: before, mergeControls: false, gutter: true, collapseUnchanged: { margin: 2, minSize: 6 } }),
+        // Removed parts are read on their own, where the end of a front matter looks like a heading.
+        unifiedMergeView({ original: before, mergeControls: false, syntaxHighlightDeletions: false, gutter: true, collapseUnchanged: { margin: 2, minSize: 6 } }),
         EditorState.phrases.of({ "$ unchanged lines": "바뀌지 않은 $줄" })
       ]
     })

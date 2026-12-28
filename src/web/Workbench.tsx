@@ -13,6 +13,7 @@ import { findHeadings } from "./headings.ts";
 import { Icon } from "./Icon.tsx";
 import { ImagesDialog } from "./Images.tsx";
 import { type Change, InfoForm, isEditable, isUnfinished, seriesChanges } from "./InfoForm.tsx";
+import { LineCommit } from "./LineCommit.tsx";
 import { LinksDialog } from "./Links.tsx";
 import { Menu } from "./Menu.tsx";
 import { imageTargets, linkTargets, suggestImageName } from "./names.ts";
@@ -50,10 +51,12 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [shown, setShown] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [text, setText] = useState("");
+  /** The line with the cursor. */
+  const [line, setLine] = useState(1);
   const [save, setSave] = useState<SaveState>({ kind: "saved" });
   const [online, setOnline] = useState(true);
   const [notice, setNotice] = useState("");
-  const [dialog, setDialog] = useState<"history" | "conflict" | "new-post" | "new-series" | "shortcuts" | "close" | { tool: "images" | "links"; post: string | null } | { formatted: string } | null>(null);
+  const [dialog, setDialog] = useState<"conflict" | "new-post" | "new-series" | "shortcuts" | "close" | { tool: "images" | "links"; post: string | null } | { formatted: string } | { history: "saves" | "commits"; first?: string } | null>(null);
   const [showList, setShowList] = useStored<boolean>("studio.list", true);
   const [showPreview, setShowPreview] = useStored<boolean>("studio.preview", true);
   const [showProblems, setShowProblems] = useStored<boolean>("studio.problems", false);
@@ -134,11 +137,13 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
           next.edit(value);
           setText(value);
         },
+        onLine: setLine,
         onFiles: (files) => latest.current.addFiles(files),
         suggestions: () => latest.current.suggestions()
       });
       setCurrent(path);
       setText(document.source);
+      setLine(editor.current.line);
       setShowInfo(isUnfinished(document.source));
       sheet.current.scrollTop = 0;
       pendingLine.current = line ?? null;
@@ -275,6 +280,11 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
 
   const go = (issue: Issue) => {
     if (posts.some((entry) => entry.path === issue.file)) void openPost(issue.file, issue.line);
+  };
+  const restore = (source: string) => {
+    // The way back, also after Studio was closed.
+    if (current) void api.keep(current, text).catch(() => undefined);
+    applyEdit(source);
   };
   const applyEdit = (source: string) => {
     editor.current?.replace(source, { edit: true });
@@ -425,7 +435,8 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
                 <button className="icon-button" aria-label="이미지 넣기" title="이미지 넣기" onClick={() => picker.current?.click()}><Icon name="image" /></button>
                 <Menu label="더 보기" items={[
                   { label: "포맷", keys: keysOf("format"), run: format },
-                  { label: "저장 기록", run: () => setDialog("history") },
+                  { label: "저장 기록", run: () => setDialog({ history: "saves" }) },
+                  { label: "커밋 기록", run: () => setDialog({ history: "commits" }) },
                   { label: "이미지 관리", run: () => openTool("images", current) },
                   { label: "외부 링크 확인", run: () => openTool("links", current) },
                   { label: hideMarks ? "Markdown 기호 모두 보기" : "Markdown 기호 숨기기", run: () => setHideMarks(!hideMarks) },
@@ -481,6 +492,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
             <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
               <Icon name={mine.length || check.state === "failed" ? "alert" : "check"} />{check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
             </button>
+            <LineCommit key={current} post={current} text={text} line={line} version={runs.filter((entry) => entry.state === "done").length} onOpen={(first) => setDialog({ history: "commits", first })} />
             <span className="status-letters">{letters.toLocaleString("ko")}자</span>
           </footer>}
         </section>
@@ -537,7 +549,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
           }}
         />
       )}
-      {dialog === "history" && current && <History path={current} text={text} onRestore={applyEdit} onClose={() => setDialog(null)} />}
+      {typeof dialog === "object" && dialog && "history" in dialog && current && <History kind={dialog.history} first={dialog.first} path={current} text={text} onRestore={restore} onClose={() => setDialog(null)} />}
       {dialog === "conflict" && save.kind === "conflict" && save.disk && (
         <Dialog title="어느 내용을 쓸까요?" onClose={() => setDialog(null)} actions={<>
           <button className="primary" onClick={() => resolve("mine")}>내 내용 쓰기</button>
