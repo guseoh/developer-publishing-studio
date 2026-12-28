@@ -47,7 +47,8 @@ const review = async (name = "jpa/new.md") => {
   return reaches("review");
 };
 const local = (name: string) => readFile(remote.blog.file(name), "utf8");
-const leftovers = async () => (await readdir(path.join(remote.blog.data, "publish"), { recursive: true })).filter((name) => !/^\w{16}$|runs\.json$/.test(name));
+/** Checkouts that were not removed. The record itself may be in the middle of a save. */
+const leftovers = async () => (await readdir(path.join(remote.blog.data, "publish"), { recursive: true })).filter((name) => !/^\w{16}$|runs\.json(\.\w+\.studio-tmp)?$/.test(name));
 
 test("새 글을 PR로 발행하고 배포까지 확인한다", async () => {
   // Unrelated work in progress must survive untouched.
