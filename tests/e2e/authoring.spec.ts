@@ -1,14 +1,12 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { expect, more, post, test } from "./studio.ts";
+import { expect, more, post, test, violations } from "./studio.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const editor = (page: Page) => page.getByRole("textbox", { name: "Markdown 원문" });
 const info = (page: Page) => page.getByRole("region", { name: "글 정보" });
 const suggestions = (page: Page) => page.locator(".cm-tooltip-autocomplete");
-const violations = async (page: Page) => (await new AxeBuilder({ page }).exclude("iframe").analyze()).violations.map((entry) => `${entry.id}: ${entry.nodes[0]?.html}`);
 
 /** Presses a key in the suggestion list. The editor ignores keys pressed right after the list opens. */
 async function accept(page: Page, key = "Enter") {

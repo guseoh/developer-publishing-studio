@@ -1,10 +1,8 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { expect, more, post, test } from "./studio.ts";
+import { expect, more, post, test, violations } from "./studio.ts";
 
 const saved = (page: Page) => expect(page.locator(".status-save")).toHaveText("저장됨");
-const violations = async (page: Page) => (await new AxeBuilder({ page }).exclude("iframe").analyze()).violations.map((entry) => `${entry.id}: ${entry.nodes[0]?.html}`);
 
 test("처음 실행해 블로그를 열고, 쓰고, 미리보기로 확인한다", async ({ page, blog, bare }) => {
   await page.goto(bare.url);

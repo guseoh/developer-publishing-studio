@@ -37,6 +37,26 @@ export type Library = {
   warnings: string[];
 };
 
+export type ImageInfo = {
+  /** Relative to the content folder. */
+  path: string;
+  size: number;
+  uses: { post: string; line: number }[];
+};
+export type TrashedImage = { id: string; path: string; size: number; deletedAt: string };
+export type ImageList = { images: ImageInfo[]; trash: TrashedImage[] };
+export type RenamePlan = { from: string; to: string; posts: { path: string; before: string; after: string; hash: string }[] };
+
+/** broken: the page is gone. unsure: no clear answer, which is often only the site refusing programs. */
+export type LinkResult = { state: "ok" | "broken" | "unsure"; message: string; checkedAt: string };
+export type ExternalLink = {
+  url: string;
+  uses: { post: string; line: number }[];
+  result?: LinkResult;
+  /** Why this address is accepted although it does not answer. */
+  exception?: string;
+};
+
 export type PostDocument = {
   path: string;
   /** Always "\n" line endings and no BOM. The server restores the original bytes. */

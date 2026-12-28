@@ -4,6 +4,8 @@ import { type FSWatcher, watch } from "chokidar";
 import type { NumberedEvent, ProjectInfo, StudioEvent, StudioState } from "../shared/types.ts";
 import { CheckRunner } from "./checks.ts";
 import { StudioError } from "./errors.ts";
+import { Images } from "./images.ts";
+import { Links } from "./links.ts";
 import { PostStore, isPostName } from "./posts.ts";
 import { Preview } from "./preview.ts";
 import { dependenciesInstalled, describeCommands, loadProject, type Project } from "./project.ts";
@@ -15,6 +17,8 @@ type Workspace = {
   project: Project;
   posts: PostStore;
   snapshots: SnapshotStore;
+  images: Images;
+  links: Links;
   checks: CheckRunner;
   preview: Preview;
   publisher: Publisher;
@@ -108,13 +112,15 @@ export class Studio {
   async #start(project: Project): Promise<void> {
     const snapshots = new SnapshotStore(this.#dataDir, project.root);
     const posts = new PostStore(project.contentDir, snapshots);
+    const images = new Images(project, posts, this.#dataDir);
+    const links = new Links(project, posts, this.#dataDir);
     const preview = new Preview(project, (status) => this.#emit({ type: "preview", preview: status }));
     const checks = new CheckRunner(project, (check) => {
       this.#emit({ type: "check", check });
       const { cause } = preview.status;
       if (cause && check.state === "done" && !check.issues.some((issue) => issue.file === cause.post && issue.rule === "frontmatter")) void preview.ensure();
     });
-    const publisher = new Publisher(project, posts, this.#dataDir, (runs) => this.#emit({ type: "publish", runs }), this.#publishing);
+    const publisher = new Publisher(project, posts, this.#dataDir, (runs) => this.#emit({ type: "publish", runs }), { links, ...this.#publishing });
     const watcher = watch([project.contentDir, ...Object.values(project.files)], {
       ignoreInitial: true,
       ignored: (file) => file.endsWith(".studio-tmp")
@@ -132,7 +138,7 @@ export class Studio {
     watcher.on("error", (error) => console.error("파일 감시 오류:", (error as Error).message));
     await new Promise<void>((resolve) => watcher.once("ready", () => resolve()));
     this.#project = project;
-    this.#workspace = { project, posts, snapshots, checks, preview, publisher, watcher };
+    this.#workspace = { project, posts, snapshots, images, links, checks, preview, publisher, watcher };
     await publisher.start();
     checks.schedule(0);
     void preview.ensure();

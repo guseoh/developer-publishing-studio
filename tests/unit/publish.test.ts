@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { PublishRun } from "../../src/shared/types.ts";
 import { GitHub } from "../../src/server/github.ts";
+import { Links } from "../../src/server/links.ts";
 import { loadProject } from "../../src/server/project.ts";
 import { PostStore } from "../../src/server/posts.ts";
 import { Publisher } from "../../src/server/publish.ts";
@@ -261,4 +262,65 @@ test("연결이 끊기면 기다렸다가 이어서 진행한다", async () => {
   await reaches("running", "deploy");
   remote.change({ deploy: true });
   assert.equal((await reaches("done")).message, undefined);
+});
+
+test("여러 글이 쓰는 이미지의 이름을 바꾸면 한 번에 발행한다", async () => {
+  await publisher.close();
+  await remote.remove();
+  const uses = (title: string, image: string, body = "본문") => post(title, `${body}\n\n![그림](${image})`);
+  remote = await createRemote({ "jpa/one.md": uses("하나", "old.png"), "jpa/two.md": uses("둘", "old.png"), "jpa/draft.md": post("초안", "![[old.png]]", DRAFT), "jpa/old.png": "picture" });
+  // Renamed here in every post. The second one also has work that is not ready.
+  await writeFile(remote.blog.file("jpa/one.md"), uses("하나", "flow.png"));
+  await writeFile(remote.blog.file("jpa/two.md"), uses("둘", "flow.png", "쓰는 중"));
+  await writeFile(remote.blog.file("jpa/draft.md"), post("초안", "![[flow.png]]", DRAFT));
+  await rm(remote.blog.file("jpa/old.png"));
+  await writeFile(remote.blog.file("jpa/flow.png"), "picture");
+  publisher = await createPublisher();
+
+  const run = await review("jpa/one.md");
+  const content = "src/content/blog/jpa";
+  assert.deepEqual(run.files.map((file) => `${file.change} ${file.path}`).sort(), [
+    `added ${content}/flow.png`, `deleted ${content}/old.png`, `modified ${content}/draft.md`, `modified ${content}/one.md`, `modified ${content}/two.md`
+  ]);
+  assert.match(run.notes[0] ?? "", /다른 글 2개의 이미지 주소도 함께/);
+  await publisher.approve(run.id, "post: 하나 수정");
+  await reaches("done");
+  assert.equal(remote.origin("show", `main:${content}/two.md`), uses("둘", "flow.png").trim());
+  assert.equal(remote.origin("show", `main:${content}/draft.md`), post("초안", "![[flow.png]]", DRAFT).trim());
+  assert.equal(await local("jpa/two.md"), uses("둘", "flow.png", "쓰는 중"));
+
+  await publisher.cancel(run.id);
+  const next = await review("jpa/two.md");
+  assert.deepEqual(next.files, [{ path: `${content}/two.md`, change: "modified" }]);
+});
+
+test("지운 이미지를 발행된 다른 글이 아직 쓰면 GitHub에는 남긴다", async () => {
+  await writeFile(remote.blog.file("jpa/other.md"), post("다른 글", "![그림](one.png)"));
+  remote.git("add", "."); remote.git("commit", "-qm", "x"); remote.git("push", "-q", "origin", "HEAD:main");
+  await writeFile(remote.blog.file("jpa/one.md"), post("하나", "그림을 뺐다"));
+  await rm(remote.blog.file("jpa/one.png"));
+  const run = await review("jpa/one.md");
+  assert.deepEqual(run.files, [{ path: "src/content/blog/jpa/one.md", change: "modified" }]);
+  assert.deepEqual(run.notes, []);
+});
+
+test("없는 페이지로 가는 외부 링크는 발행을 막고, 확인할 수 없는 링크는 알리기만 한다", async () => {
+  await publisher.close();
+  const project = await loadProject(remote.blog.root);
+  const posts = new PostStore(project.contentDir, new SnapshotStore(remote.blog.data, project.root));
+  const answers: Record<string, number> = { "https://gone.dev/a": 404, "https://closed.dev/": 403, "https://fine.dev/": 200 };
+  const links = new Links(project, posts, remote.blog.data, { fetch: async (url) => new Response(null, { status: answers[String(url)]! }) });
+  publisher = new Publisher(project, posts, remote.blog.data, () => undefined, { poll: 20, github: (name) => new GitHub(name, remote.execute), links });
+  await writeFile(remote.blog.file("jpa/new.md"), post("새 글", "[a](https://gone.dev/a) [b](https://closed.dev) [c](https://fine.dev)", DRAFT));
+
+  await publisher.prepare("jpa/new.md");
+  const stopped = await reaches("failed");
+  assert.equal(stopped.step, "check");
+  // The line in the editor, where the "draft" line is still there.
+  assert.deepEqual(stopped.issues, [{ file: "jpa/new.md", line: 13, rule: "external-link", severity: "block", message: "없는 페이지입니다(404): https://gone.dev/a" }]);
+
+  await links.except("https://gone.dev/a", "곧 다시 열린다");
+  const run = await review();
+  assert.equal(run.notes.length, 1);
+  assert.match(run.notes[0]!, /1개.*https:\/\/closed\.dev\//);
 });

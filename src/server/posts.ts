@@ -48,9 +48,10 @@ export class PostStore {
 
   /**
    * Saves only if the file is still the version the editor started from.
-   * `baseHash: null` recreates a file that was deleted meanwhile.
+   * `baseHash: null` recreates a file that was deleted meanwhile. `keep` always
+   * leaves the old content in the history.
    */
-  save(post: string, source: string, baseHash: string | null): Promise<PostDocument> {
+  save(post: string, source: string, baseHash: string | null, keep = false): Promise<PostDocument> {
     return this.#serialize(post, async () => {
       const file = await this.#resolve(post, baseHash === null);
       const current = await readFile(file).catch((error: NodeJS.ErrnoException) => {
@@ -69,7 +70,7 @@ export class PostStore {
       const hash = hashBytes(bytes);
       if (hash !== currentHash) {
         // Content written by another program is always kept, whatever the interval.
-        if (current) await this.#snapshots.add(post, current, this.#written.get(post) !== currentHash);
+        if (current) await this.#snapshots.add(post, current, keep || this.#written.get(post) !== currentHash);
         await writeAtomic(file, bytes);
       }
       this.#written.set(post, hash);

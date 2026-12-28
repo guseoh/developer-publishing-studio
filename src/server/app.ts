@@ -91,6 +91,41 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
     return saveImage(await studio.workspace.posts.directory(request.params["*"]), request.query.name, request.body);
   });
 
+  app.get<{ Params: { "*": string } }>("/api/images/*", async (request, reply) => {
+    const { bytes, type } = await studio.workspace.images.read(request.params["*"]);
+    return reply.type(type).send(bytes);
+  });
+
+  app.get("/api/images", () => studio.workspace.images.list());
+
+  app.post<{ Body: { image: string; name: string } }>("/api/images-rename/plan", { schema: body({ image: text(1000), name: text(200) }) },
+    (request) => studio.workspace.images.plan(request.body.image, request.body.name));
+
+  app.post<{ Body: { image: string; name: string; hashes: Record<string, string> } }>("/api/images-rename", {
+    schema: body({ image: text(1000), name: text(200), hashes: { type: "object", additionalProperties: text(64) } })
+  }, (request) => studio.workspace.images.rename(request.body.image, request.body.name, request.body.hashes));
+
+  app.post<{ Body: { images: string[] } }>("/api/trash", { schema: body({ images: { type: "array", items: text(1000), maxItems: 1000 } }) }, async (request) => {
+    await studio.workspace.images.discard(request.body.images);
+    return studio.workspace.images.list();
+  });
+
+  app.post<{ Params: { id: string } }>("/api/trash/:id/restore", async (request) => {
+    await studio.workspace.images.restore(request.params.id);
+    return studio.workspace.images.list();
+  });
+
+  app.get<{ Querystring: { post?: string } }>("/api/links", { schema: { querystring: { type: "object", properties: { post: text(300) } } } },
+    (request) => studio.workspace.links.list(request.query.post || undefined));
+
+  app.post<{ Body: { post: string; again: boolean } }>("/api/links/check", { schema: body({ post: text(300), again: { type: "boolean" } }) },
+    (request) => studio.workspace.links.check(request.body.post || undefined, { again: request.body.again }));
+
+  app.post<{ Body: { url: string; reason: string } }>("/api/links/exception", { schema: body({ url: text(2000), reason: text(300) }) }, async (request) => {
+    await studio.workspace.links.except(request.body.url, request.body.reason);
+    return { ok: true };
+  });
+
   app.get<{ Params: { "*": string } }>("/api/posts/*", (request) => studio.workspace.posts.read(request.params["*"]));
 
   app.put<{ Params: { "*": string }; Body: { source: string; baseHash: string | null } }>("/api/posts/*", {
