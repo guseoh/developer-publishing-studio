@@ -9,7 +9,7 @@ import { Decoration, drawSelection, dropCursor, EditorView, highlightActiveLine,
 import { tags as t } from "@lezer/highlight";
 import type { Issue } from "../shared/types.ts";
 import { assist, contextAt, type Suggestions } from "./assist.ts";
-import { emphasize, leaveQuote, nestingWidth, type Plan, quote, type Range, wrap } from "./edits.ts";
+import { emphasize, leaveQuote, nestingWidth, placeImage, type Plan, quote, type Range, wrap } from "./edits.ts";
 import type { CommandId } from "./shortcuts.ts";
 
 /** Marks a change that came from the disk, not from typing. */
@@ -201,9 +201,12 @@ export class MarkdownEditor {
   /** Writes an image at the cursor in the syntax that fits the place. */
   insertImage(name: string, alt: string): void {
     const { state } = this.view;
-    const text = contextAt(state, state.selection.main.from) === "image-grid"
+    const { from, to } = state.selection.main;
+    const before = state.sliceDoc(state.doc.lineAt(from).from, from);
+    const after = state.sliceDoc(to, state.doc.lineAt(to).to);
+    const text = contextAt(state, from) === "image-grid"
       ? `![[${name}|${alt.replace(/[|\]]/g, " ")}]]`
-      : `![${alt.replace(/[[\]\\]/g, "\\$&")}](${name})`;
+      : placeImage(`![${alt.replace(/[[\]\\]/g, "\\$&")}](${name})`, before, after);
     this.view.dispatch(state.replaceSelection(text), { scrollIntoView: true, userEvent: "input" });
     this.view.focus();
   }

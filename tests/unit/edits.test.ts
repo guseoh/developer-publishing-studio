@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apply, emphasize, leaveQuote, nestingWidth, type Plan, quote, type Range, wrap } from "../../src/web/edits.ts";
+import { apply, emphasize, leaveQuote, nestingWidth, placeImage, type Plan, quote, type Range, wrap } from "../../src/web/edits.ts";
 
 const sel = (anchor: number, head = anchor): Range => ({ anchor, head });
 function check(source: string, plan: Plan, expected: string, selections?: Range[]) {
@@ -68,4 +68,12 @@ test("Enter on an empty quote line leaves one level with a blank line", () => {
   assert.equal(leaveQuote("> > "), ">\n> ");
   assert.equal(leaveQuote("> a"), null);
   assert.equal(leaveQuote(""), null);
+});
+
+test("an image does not join a heading or a sentence", () => {
+  assert.equal(placeImage("![a](a.png)", "", ""), "![a](a.png)");
+  assert.equal(placeImage("![a](a.png)", "", "## 제목"), "![a](a.png)\n\n");
+  assert.equal(placeImage("![a](a.png)", "문장이다.", ""), "\n\n![a](a.png)");
+  for (const before of ["- ", "- 항목", "> 인용", "1. 순서", "| 표"]) assert.equal(placeImage("![a](a.png)", before, ""), "![a](a.png)");
+  assert.equal(placeImage("![a](a.png)", "문장 ", " 중간"), "![a](a.png)");
 });
