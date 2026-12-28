@@ -94,6 +94,12 @@ export type StudioState = {
 
 export type Snapshot = { id: string; savedAt: string; size: number };
 
+export type Commit = { id: string; author: string; date: string; subject: string };
+/** `shallow`: only recent commits were downloaded, so the oldest one here stands for everything before it. */
+export type CommitList = { commits: Commit[]; shallow: boolean };
+/** The commit that last changed each line. `null` marks a line that is not committed. */
+export type Blame = { commits: Record<string, Commit & { /** The history was cut off here, so the real commit may be older. */ cut?: true }>; lines: (string | null)[] };
+
 /** Events are numbered, because a state can arrive after an event that is newer than it. */
 export type NumberedEvent = StudioEvent & { revision: number };
 

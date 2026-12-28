@@ -143,6 +143,13 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
     source: await studio.workspace.snapshots.read(request.params["*"], request.params.id)
   }));
 
+  app.get<{ Params: { "*": string } }>("/api/commits/*", (request) => studio.workspace.history.list(request.params["*"]));
+
+  app.get<{ Params: { id: string; "*": string } }>("/api/commit/:id/*", (request) => studio.workspace.history.read(request.params["*"], request.params.id));
+
+  app.post<{ Params: { "*": string }; Body: { source: string } }>("/api/blame/*", { schema: body({ source: { type: "string" } }) },
+    (request) => studio.workspace.history.blame(request.params["*"], request.body.source));
+
   app.post<{ Body: { source: string } }>("/api/format", { schema: body({ source: { type: "string" } }) }, async (request) => {
     const result = await runCommand(studio.workspace.project, "format", [], request.body.source);
     if (result.code !== 0) throw new StudioError(502, "command", `포맷을 실행하지 못했습니다. ${result.stderr.trim().slice(-400)}`);

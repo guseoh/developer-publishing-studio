@@ -4,6 +4,7 @@ import { type FSWatcher, watch } from "chokidar";
 import type { NumberedEvent, ProjectInfo, StudioEvent, StudioState } from "../shared/types.ts";
 import { CheckRunner } from "./checks.ts";
 import { StudioError } from "./errors.ts";
+import { PostHistory } from "./history.ts";
 import { Images } from "./images.ts";
 import { Links } from "./links.ts";
 import { PostStore, isPostName } from "./posts.ts";
@@ -17,6 +18,7 @@ type Workspace = {
   project: Project;
   posts: PostStore;
   snapshots: SnapshotStore;
+  history: PostHistory;
   images: Images;
   links: Links;
   checks: CheckRunner;
@@ -111,6 +113,7 @@ export class Studio {
   async #start(project: Project): Promise<void> {
     const snapshots = new SnapshotStore(this.#dataDir, project.root);
     const posts = new PostStore(project.contentDir, snapshots);
+    const history = new PostHistory(project.root, posts);
     const images = new Images(project, posts, this.#dataDir);
     const links = new Links(project, posts, this.#dataDir);
     const renderer = new Renderer(project);
@@ -133,7 +136,7 @@ export class Studio {
     watcher.on("error", (error) => console.error("파일 감시 오류:", (error as Error).message));
     await new Promise<void>((resolve) => watcher.once("ready", () => resolve()));
     this.#project = project;
-    this.#workspace = { project, posts, snapshots, images, links, checks, renderer, publisher, watcher };
+    this.#workspace = { project, posts, snapshots, history, images, links, checks, renderer, publisher, watcher };
     await publisher.start();
     checks.schedule(0);
     renderer.start();
