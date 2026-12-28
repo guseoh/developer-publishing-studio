@@ -226,11 +226,20 @@ export class MarkdownEditor {
     });
   }
 
+  /** Gives the editor the focus with the cursor where it was. The browser alone would put it at the start. */
+  focus(): void {
+    const { anchor, head } = this.view.state.selection.main;
+    this.view.contentDOM.focus({ preventScroll: true });
+    const [from, to] = [this.view.domAtPos(anchor), this.view.domAtPos(head)];
+    getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
+  }
+
   goToLine(number: number): void {
     const { doc } = this.view.state;
     const line = doc.line(Math.min(Math.max(1, number), doc.lines));
-    this.view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 60 }) });
+    // Focus first: after a dialog, the browser puts the cursor at the start of the text.
     this.view.focus();
+    this.view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 60 }) });
   }
 
   showIssues(issues: Issue[]): void {

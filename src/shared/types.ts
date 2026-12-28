@@ -76,6 +76,7 @@ export type StudioState = {
   lastProject?: string;
   preview: PreviewStatus;
   check: CheckStatus;
+  publish: PublishRun[];
 };
 
 export type Snapshot = { id: string; savedAt: string; size: number };
@@ -84,5 +85,35 @@ export type StudioEvent =
   | { type: "file"; path: string; hash: string | null }
   | { type: "check"; check: CheckStatus }
   | { type: "preview"; preview: PreviewStatus }
+  | { type: "publish"; runs: PublishRun[] }
   | { type: "library" }
   | { type: "project" };
+
+export type PublishStep = "check" | "build" | "push" | "pull" | "validate" | "merge" | "deploy";
+
+export type PublishRun = {
+  id: string;
+  post: string;
+  title: string;
+  step: PublishStep;
+  /**
+   * review: checked, and nothing leaves this computer until the person agrees.
+   * confirm: ready to merge, but Studio was restarted since the person agreed.
+   * waiting: the person has to do this step on GitHub; Studio watches for it.
+   */
+  state: "running" | "review" | "confirm" | "waiting" | "failed" | "done";
+  message?: string;
+  log?: string;
+  issues?: Issue[];
+  link?: { label: string; url: string };
+  files: { path: string; change: "added" | "modified" | "deleted" }[];
+  commitMessage: string;
+  /** Why the pull request has to be made by hand. */
+  manual?: string;
+  pull?: { number: number; url: string };
+  /** What helps after a failure: checking the files again, or repeating the step. */
+  retry?: ("prepare" | "resume")[];
+  /** The post's public address. */
+  url?: string;
+  notes: string[];
+};

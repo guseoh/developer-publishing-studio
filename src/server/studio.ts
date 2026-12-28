@@ -7,6 +7,7 @@ import { StudioError } from "./errors.ts";
 import { PostStore, isPostName } from "./posts.ts";
 import { Preview } from "./preview.ts";
 import { dependenciesInstalled, describeCommands, loadProject, type Project } from "./project.ts";
+import { Publisher, type PublishOptions } from "./publish.ts";
 import { SettingsStore } from "./settings.ts";
 import { SnapshotStore } from "./snapshots.ts";
 
@@ -16,6 +17,7 @@ type Workspace = {
   snapshots: SnapshotStore;
   checks: CheckRunner;
   preview: Preview;
+  publisher: Publisher;
   watcher: FSWatcher;
 };
 
@@ -23,12 +25,14 @@ type Workspace = {
 export class Studio {
   readonly #dataDir: string;
   readonly #settings: SettingsStore;
+  readonly #publishing: PublishOptions;
   readonly #events = new EventEmitter<{ event: [StudioEvent] }>().setMaxListeners(50);
   #project: Project | null = null;
   #workspace: Workspace | null = null;
   #opening: Promise<unknown> = Promise.resolve();
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, publishing: PublishOptions = {}) {
+    this.#publishing = publishing;
     this.#dataDir = dataDir;
     this.#settings = new SettingsStore(dataDir);
   }
@@ -82,7 +86,8 @@ export class Studio {
       project: this.#project && this.#describe(this.#project),
       ...(lastProject ? { lastProject } : {}),
       preview: this.#workspace?.preview.status ?? { state: "stopped" },
-      check: this.#workspace?.checks.status ?? { state: "idle", issues: [], urls: {} }
+      check: this.#workspace?.checks.status ?? { state: "idle", issues: [], urls: {} },
+      publish: this.#workspace?.publisher.runs ?? []
     };
   }
 
@@ -102,6 +107,7 @@ export class Studio {
     const posts = new PostStore(project.contentDir, snapshots);
     const checks = new CheckRunner(project, (check) => this.#emit({ type: "check", check }));
     const preview = new Preview(project, (status) => this.#emit({ type: "preview", preview: status }));
+    const publisher = new Publisher(project, posts, this.#dataDir, (runs) => this.#emit({ type: "publish", runs }), this.#publishing);
     const watcher = watch([project.contentDir, ...Object.values(project.files)], {
       ignoreInitial: true,
       ignored: (file) => file.endsWith(".studio-tmp")
@@ -119,7 +125,8 @@ export class Studio {
     watcher.on("error", (error) => console.error("파일 감시 오류:", (error as Error).message));
     await new Promise<void>((resolve) => watcher.once("ready", () => resolve()));
     this.#project = project;
-    this.#workspace = { project, posts, snapshots, checks, preview, watcher };
+    this.#workspace = { project, posts, snapshots, checks, preview, publisher, watcher };
+    await publisher.start();
     checks.schedule(0);
     void preview.ensure();
   }
@@ -131,6 +138,7 @@ export class Studio {
     if (!workspace) return;
     workspace.checks.close();
     workspace.preview.close();
+    await workspace.publisher.close();
     await workspace.watcher.close();
   }
 

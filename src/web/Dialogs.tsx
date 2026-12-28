@@ -1,17 +1,20 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Snapshot } from "../shared/types.ts";
 import { api } from "./api.ts";
 
-type DialogProps = { title: string; children: ReactNode; actions: ReactNode; onClose: () => void; /** Makes the content a form. */ onSubmit?: () => void };
+type DialogProps = { title: string; children: ReactNode; actions: ReactNode; onClose: () => void; /** Makes the content a form. */ onSubmit?: () => void; /** Off for content that needs little room. */ wide?: boolean };
 
-export function Dialog({ title, children, actions, onClose, onSubmit }: DialogProps) {
+export function Dialog({ title, children, actions, onClose, onSubmit, wide = !onSubmit }: DialogProps) {
   const element = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    element.current?.showModal();
+  useLayoutEffect(() => {
+    const dialog = element.current!;
+    dialog.showModal();
+    // Closing, not only removing, makes the page behind it usable again and returns the focus.
+    return () => dialog.close();
   }, []);
   const content = <>{children}<footer>{actions}</footer></>;
   return (
-    <dialog ref={element} className={onSubmit ? "narrow" : undefined} aria-labelledby="dialog-title" onCancel={(event) => {
+    <dialog ref={element} className={wide ? undefined : "narrow"} aria-labelledby="dialog-title" onCancel={(event) => {
       event.preventDefault();
       onClose();
     }}>

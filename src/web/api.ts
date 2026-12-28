@@ -1,4 +1,4 @@
-import type { CheckStatus, Library, PostDocument, PostSummary, PreviewStatus, Series, Snapshot, StudioEvent, StudioState } from "../shared/types.ts";
+import type { CheckStatus, Library, PostDocument, PostSummary, PreviewStatus, PublishRun, Series, Snapshot, StudioEvent, StudioState } from "../shared/types.ts";
 import { ConflictError } from "./document-session.ts";
 
 export class ApiError extends Error {
@@ -47,7 +47,12 @@ export const api = {
   format: (source: string) => request<{ source: string }>("POST", "/api/format", { source }),
   check: () => request<CheckStatus>("POST", "/api/check"),
   previewReady: (path: string) => request<{ ready: boolean }>("GET", `/api/preview/${encode(path)}`),
-  preview: () => request<PreviewStatus>("POST", "/api/preview")
+  preview: () => request<PreviewStatus>("POST", "/api/preview"),
+  publish: (post: string) => request<PublishRun>("POST", "/api/publish", { post }),
+  approvePublish: (id: string, message: string) => request<PublishRun>("POST", `/api/publish/${id}/approve`, { message }),
+  resumePublish: (id: string) => request<PublishRun>("POST", `/api/publish/${id}/resume`),
+  cancelPublish: (id: string) => request<unknown>("POST", `/api/publish/${id}/cancel`),
+  publishComparison: (id: string) => request<{ before: string; after: string }>("GET", `/api/publish/${id}/comparison`)
 };
 
 /** Reconnects by itself. `onOpen` runs each time, because events may have been missed. */

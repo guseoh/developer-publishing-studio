@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Field, Library, PostSummary } from "../shared/types.ts";
-import { fits, readInfo, type Value } from "./frontmatter.ts";
+import { fits, readInfo, type Value } from "../shared/frontmatter.ts";
 
 const LABELS: Record<string, string> = {
   title: "제목", description: "설명", date: "작성일", updated: "고친 날", lastVerified: "다시 확인한 날", category: "카테고리", tags: "태그",

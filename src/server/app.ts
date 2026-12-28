@@ -119,6 +119,20 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
     return studio.workspace.checks.status;
   });
 
+  app.post<{ Body: { post: string } }>("/api/publish", { schema: body({ post: text(300) }) }, (request) => studio.workspace.publisher.prepare(request.body.post));
+
+  app.post<{ Params: { id: string }; Body: { message: string } }>("/api/publish/:id/approve", { schema: body({ message: text(2000) }) },
+    (request) => studio.workspace.publisher.approve(request.params.id, request.body.message));
+
+  app.post<{ Params: { id: string } }>("/api/publish/:id/resume", async (request) => studio.workspace.publisher.resume(request.params.id));
+
+  app.post<{ Params: { id: string } }>("/api/publish/:id/cancel", async (request) => {
+    await studio.workspace.publisher.cancel(request.params.id);
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/publish/:id/comparison", (request) => studio.workspace.publisher.comparison(request.params.id));
+
   app.post("/api/preview", async () => {
     await studio.workspace.preview.ensure();
     return studio.workspace.preview.status;

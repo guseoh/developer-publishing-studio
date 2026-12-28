@@ -1,9 +1,9 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { StudioError } from "./errors.ts";
+import { type CommandResult, runProgram, type RunOptions } from "./process.ts";
 
 /** The version of studio.config.json this Studio understands. */
 export const PROTOCOL = 1;
@@ -21,6 +21,14 @@ export type Project = {
   /** Optional files Studio reads, as absolute paths inside the blog. */
   files: Partial<Record<FileName, string>>;
   commands: Record<CommandName, string[]>;
+  /** Missing when the blog is too old to be published from Studio. */
+  publish?: {
+    verify: string[];
+    /** Repository paths Studio may commit. A trailing "/" means the whole folder. */
+    paths: string[];
+    /** A public JSON file whose `sha` is the deployed commit. */
+    deployMeta: string;
+  };
   fingerprint: string;
 };
 
@@ -60,14 +68,15 @@ export async function loadProject(folder: string): Promise<Project> {
 
   const rawCommands = (config.commands ?? {}) as Record<string, unknown>;
   const commands = {} as Record<CommandName, string[]>;
-  for (const name of COMMANDS) {
+  const readCommand = (name: string): string[] => {
     const command = rawCommands[name];
     if (!Array.isArray(command) || command.length < 2 || !command.every((part) => typeof part === "string")) {
       throw invalid(`commands.${name}이 필요합니다.`);
     }
     if (command[0] !== "node") throw invalid(`commands.${name}은 node로 시작해야 합니다.`);
-    commands[name] = command as string[];
-  }
+    return command as string[];
+  };
+  for (const name of COMMANDS) commands[name] = readCommand(name);
 
   const files: Project["files"] = {};
   for (const name of FILES) {
@@ -77,6 +86,17 @@ export async function loadProject(folder: string): Promise<Project> {
     files[name] = path.join(root, entry);
   }
 
+  let publish: Project["publish"];
+  if (rawCommands.verify !== undefined && config.publishable !== undefined && config.deployMeta !== undefined) {
+    const paths = config.publishable;
+    if (!Array.isArray(paths) || !paths.every((entry) => typeof entry === "string" && isInside(root, path.join(root, entry)))) {
+      throw invalid("publishable은 블로그 폴더 안의 경로 목록이어야 합니다.");
+    }
+    const { deployMeta } = config;
+    if (typeof deployMeta !== "string" || !/^(https:\/\/|http:\/\/127\.0\.0\.1:)/.test(deployMeta)) throw invalid("deployMeta는 https 주소여야 합니다.");
+    publish = { verify: readCommand("verify"), paths: paths as string[], deployMeta };
+  }
+
   return {
     root,
     name: path.basename(root),
@@ -84,7 +104,8 @@ export async function loadProject(folder: string): Promise<Project> {
     contentPrefix: `${path.relative(root, contentDir).split(path.sep).join("/")}/`,
     files,
     commands,
-    fingerprint: createHash("sha256").update(JSON.stringify(commands)).digest("hex")
+    ...(publish ? { publish } : {}),
+    fingerprint: createHash("sha256").update(JSON.stringify(publish ? { ...commands, verify: publish.verify } : commands)).digest("hex")
   };
 }
 
@@ -99,35 +120,12 @@ export function dependenciesInstalled(project: Project): boolean {
 
 /** Commands shown to the person before Studio runs anything from the folder. */
 export function describeCommands(project: Project): string[] {
-  return [...Object.values(project.commands).map((command) => command.join(" ")), "astro dev"];
+  return [...[...Object.values(project.commands), ...(project.publish ? [project.publish.verify] : [])].map((command) => command.join(" ")), "astro dev"];
 }
 
-export type CommandResult = { code: number | null; stdout: string; stderr: string };
-
-/** Runs a blog command without a shell, using the Node that runs Studio. */
-export function runCommand(project: Project, name: CommandName, args: string[] = [], input = "", timeout = 30_000): Promise<CommandResult> {
-  const [, ...command] = project.commands[name];
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [...command, ...args], { cwd: project.root, windowsHide: true, stdio: "pipe" });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-    }, timeout);
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.stdin.on("error", () => { /* The command may exit without reading its input. */ });
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(new StudioError(500, "command", `${name} 명령을 실행하지 못했습니다: ${error.message}`));
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (timedOut) return reject(new StudioError(504, "command", `${name} 명령이 ${timeout / 1000}초 안에 끝나지 않았습니다.`));
-      resolve({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
-    });
-    child.stdin.end(input);
-  });
+/** Runs a blog command, using the Node that runs Studio. `cwd` may be another checkout of the blog. */
+export function runCommand(project: Project, name: CommandName | "verify", args: string[] = [], input = "", options: Partial<RunOptions> = {}): Promise<CommandResult> {
+  const command = name === "verify" ? project.publish?.verify : project.commands[name];
+  if (!command) throw invalid(`commands.${name}이 필요합니다.`);
+  return runProgram(name, process.execPath, [...command.slice(1), ...args], { cwd: project.root, input, ...options });
 }

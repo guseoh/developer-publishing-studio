@@ -70,7 +70,7 @@ test("허용하기 전에는 블로그의 명령을 실행하지 않는다", asy
   await writeFile(path.join(blog.root, "check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync("ran", "");`);
   const state = (await call("/api/project", { method: "POST", body: { path: blog.root } })).json<StudioState>();
   assert.equal(state.project?.trusted, false);
-  assert.deepEqual(state.project?.commands, ["node check.mjs", "node format.mjs", "node new.mjs", "astro dev"]);
+  assert.deepEqual(state.project?.commands, ["node check.mjs", "node format.mjs", "node new.mjs", "node verify.mjs", "astro dev"]);
   assert.equal((await call("/api/posts")).statusCode, 403);
   await new Promise((resolve) => setTimeout(resolve, 400));
   await assert.rejects(readFile(path.join(blog.root, "ran")));

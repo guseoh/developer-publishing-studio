@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fits, readInfo, setField, type Value } from "../../src/web/frontmatter.ts";
+import { fits, readInfo, setField, type Value } from "../../src/shared/frontmatter.ts";
 
 const order = ["title", "description", "date", "updated", "category", "tags", "series", "chapter", "summary", "testedWith", "draft"];
 const source = `---

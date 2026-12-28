@@ -273,3 +273,27 @@ test("Tab으로 목록을 한 단계 들여쓴다", async ({ desk: { page, blog,
   await page.keyboard.press("Control+s");
   await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toContain(`${post("하나")}1. 가\n   `);
 });
+
+test("대화 상자를 닫으면 쓰던 자리로 돌아온다", async ({ desk }) => {
+  const { page, open, type } = desk;
+  const active = page.locator(".cm-activeLine");
+  await open("하나");
+  await type("\n\n\n\n쓰던 줄");
+  await page.keyboard.press("Control+Alt+KeyL");
+  await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
+  await page.keyboard.type(" 가");
+  await expect(active).toHaveText("쓰던 줄 가");
+  await page.keyboard.press("Control+Alt+KeyL");
+  await page.getByRole("dialog").getByRole("button", { name: "적용" }).click();
+  await page.keyboard.type(" 나");
+  await expect(active).toHaveText("쓰던 줄 가 나");
+  await page.keyboard.press("Control+s");
+  await page.locator(".cm-content").evaluate((element) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "image.png", { type: "image/png" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
+  await page.keyboard.type(" 다");
+  await expect(active).toHaveText("쓰던 줄 가 나 다");
+});

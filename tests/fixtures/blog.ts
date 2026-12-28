@@ -70,7 +70,16 @@ server.listen(0, "127.0.0.1", () => {
 
 export type Fixture = { root: string; content: string; data: string; file: (name: string) => string; remove: () => Promise<void> };
 
-export async function createBlog(posts: Record<string, string | Uint8Array> = {}): Promise<Fixture> {
+const verify = `
+import { existsSync, readFileSync } from "node:fs";
+const files = process.argv.slice(2);
+console.log("verify " + files.join(" "));
+if (!existsSync("node_modules/astro/package.json")) { console.error("no node_modules"); process.exit(1); }
+for (const file of files) if (/빌드 실패/.test(readFileSync(file, "utf8"))) { console.error("ERROR 이미지를 처리하지 못했습니다: " + file); process.exit(1); }
+if (files.some((file) => /느린 빌드/.test(readFileSync(file, "utf8")))) await new Promise((resolve) => setTimeout(resolve, 60000));
+`;
+
+export async function createBlog(posts: Record<string, string | Uint8Array> = {}, deployMeta = "https://example.com/deploy-meta.json"): Promise<Fixture> {
   const base = await realpath(await mkdtemp(path.join(tmpdir(), "studio-test-")));
   const root = path.join(base, "blog");
   const content = path.join(root, "src/content/blog");
@@ -79,9 +88,12 @@ export async function createBlog(posts: Record<string, string | Uint8Array> = {}
       protocol: 1,
       contentDir: "src/content/blog",
       snippets: "snippets.json", schema: ".astro/blog.schema.json", series: "src/data/series.json", tags: "src/data/tags.json",
-      commands: { check: ["node", "check.mjs"], format: ["node", "format.mjs"], newPost: ["node", "new.mjs"] }
+      publishable: ["src/content/blog/", "src/data/series.json", "src/data/tags.json"], deployMeta,
+      commands: { check: ["node", "check.mjs"], verify: ["node", "verify.mjs"], format: ["node", "format.mjs"], newPost: ["node", "new.mjs"] }
     }),
     "check.mjs": check,
+    "verify.mjs": verify,
+    ".gitignore": "node_modules\n.astro\n",
     "format.mjs": `let s="";for await(const c of process.stdin)s+=c;process.stdout.write(s.replace(/\\n{3,}/g,"\\n\\n"));`,
     "new.mjs": newPost,
     "snippets.json": `{

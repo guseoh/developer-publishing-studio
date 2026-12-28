@@ -1,7 +1,7 @@
 // Runs against a real checkout of the blog: BLOG_DIR=../guseoh.github.io npm run test:blog
 // The checkout is only read. Files are changed in a temporary copy of its posts.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -10,13 +10,16 @@ import { EditorState, type Transaction } from "@codemirror/state";
 import type { PreviewStatus } from "../../src/shared/types.ts";
 import { parseCheckOutput } from "../../src/server/checks.ts";
 import { PostStore } from "../../src/server/posts.ts";
+import { GitHub } from "../../src/server/github.ts";
 import { Preview } from "../../src/server/preview.ts";
 import { loadProject, runCommand } from "../../src/server/project.ts";
-import { readLibrary } from "../../src/server/library.ts";
+import { Publisher } from "../../src/server/publish.ts";
+import { createPost, readLibrary } from "../../src/server/library.ts";
 import { SnapshotStore } from "../../src/server/snapshots.ts";
-import { fits, readInfo, setField } from "../../src/web/frontmatter.ts";
+import { fits, readInfo, setField } from "../../src/shared/frontmatter.ts";
 import { toTemplate } from "../../src/web/snippets.ts";
 import { until } from "../fixtures/blog.ts";
+import { createRemote } from "../fixtures/github.ts";
 
 const project = await loadProject(process.env.BLOG_DIR ?? "../guseoh.github.io");
 const temporary = await realpath(await mkdtemp(path.join(tmpdir(), "studio-blog-")));
@@ -127,5 +130,54 @@ test("실제 개발 서버에서 글이 열린다", async () => {
     }
   } finally {
     preview.close();
+  }
+});
+
+test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
+  const remote = await createRemote(async (deployMeta) => {
+    const base = path.join(temporary, "publish");
+    const root = path.join(base, "blog");
+    const skipped = new Set([".git", "node_modules", "dist", ".astro"]);
+    await cp(project.root, root, { recursive: true, filter: (source) => !skipped.has(path.relative(project.root, source)) });
+    await symlink(path.join(project.root, "node_modules"), path.join(root, "node_modules"), "junction");
+    const config = path.join(root, "studio.config.json");
+    await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(config, "utf8")) as object, deployMeta }));
+    const folder = path.join(root, path.relative(project.root, project.contentDir));
+    return { root, content: folder, data: path.join(base, "data"), file: (name) => path.join(folder, name), remove: async () => undefined };
+  });
+  const copy = await loadProject(remote.blog.root);
+  const store = new PostStore(copy.contentDir, new SnapshotStore(remote.blog.data, copy.root));
+  const publisher = new Publisher(copy, store, remote.blog.data, () => undefined, { poll: 50, github: (name) => new GitHub(name, remote.execute) });
+  const settles = () => until(() => {
+    const run = publisher.runs[0];
+    return run && run.state !== "running" ? run : null;
+  }, "발행이 멈췄습니다.", 150_000);
+  try {
+    const packages = (await readdir(path.join(project.root, "node_modules"))).length;
+    const created = await createPost(copy, { path: "jpa/studio-publish", title: "발행 확인", category: "JPA" });
+    const file = remote.blog.file(created.path);
+    const draft = (await readFile(file, "utf8")).replace(/^description:.*$/m, 'description: "발행을 확인하는 글"').replace(/(\n---\r?\n)[\s\S]*$/, "$1\n## 확인\n\n본문입니다.\n");
+    await writeFile(file, `${draft}\n[[없는 글]]\n`);
+    await publisher.prepare(created.path);
+    const stopped = await settles();
+    assert.deepEqual([stopped.state, stopped.step], ["failed", "check"], stopped.message);
+    const line = (await store.read(created.path)).source.split("\n").indexOf("[[없는 글]]") + 1;
+    assert.ok(stopped.issues?.some((issue) => issue.line === line), JSON.stringify(stopped.issues));
+
+    await writeFile(file, draft);
+    await publisher.prepare(created.path);
+    const run = await settles();
+    assert.equal(run.state, "review", `${run.message}\n${run.log ?? ""}${JSON.stringify(run.issues)}`);
+    await publisher.approve(run.id, run.commitMessage);
+    const done = await settles();
+    assert.equal(done.state, "done", done.message);
+    assert.deepEqual(done.notes, []);
+    assert.match(done.url ?? "", /\/blog\/jpa\/studio-publish\/$/);
+    assert.doesNotMatch(await readFile(file, "utf8"), /draft/);
+    assert.equal(remote.git("status", "--short"), "");
+    assert.equal((await readdir(path.join(project.root, "node_modules"))).length, packages);
+  } finally {
+    await publisher.close();
+    await remote.remove();
   }
 });

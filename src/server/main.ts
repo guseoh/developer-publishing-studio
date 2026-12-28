@@ -27,7 +27,7 @@ if (running) {
 
 await buildWebIfNeeded();
 
-const studio = new Studio(dataDirectory());
+const studio = new Studio(dataDirectory(), process.env.STUDIO_POLL_MS ? { poll: Number(process.env.STUDIO_POLL_MS) } : {});
 const { app, address } = await listen();
 await instance.write(address);
 
