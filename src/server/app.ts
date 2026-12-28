@@ -1,0 +1,132 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import fastifyStatic from "@fastify/static";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import { StudioError } from "./errors.ts";
+import { runCommand } from "./project.ts";
+import type { Studio } from "./studio.ts";
+
+type Options = { studio: Studio; port: number; webDir: string; token?: string };
+
+const text = (maxLength: number) => ({ type: "string", maxLength });
+const body = (properties: Record<string, unknown>) => ({
+  body: { type: "object", required: Object.keys(properties), additionalProperties: false, properties }
+});
+
+export function createApp({ studio, port, webDir, token = randomBytes(24).toString("base64url") }: Options): { app: FastifyInstance; token: string } {
+  const app = Fastify({ bodyLimit: 5 * 1024 * 1024, forceCloseConnections: true });
+  const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+  const cookieName = `studio_${port}`;
+
+  app.addHook("onRequest", async (request, reply) => {
+    // Other websites can reach a local port. Host stops DNS rebinding; Origin and
+    // the cookie stop cross-site requests, including ones from the preview frame.
+    const { host, origin } = request.headers;
+    if (!origins.includes(`http://${host}`)) throw new StudioError(403, "host", "허용되지 않은 주소입니다.");
+    if (origin !== undefined && !origins.includes(origin)) throw new StudioError(403, "origin", "다른 사이트에서 보낸 요청입니다.");
+
+    reply.headers({
+      "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cross-Origin-Resource-Policy": "same-origin"
+    });
+
+    const url = new URL(request.url, origins[0]);
+    if (url.pathname === "/" && matches(url.searchParams.get("token") ?? "", token)) {
+      // Moves the token out of the address bar and the browser history.
+      return reply.header("Set-Cookie", `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/`).redirect("/");
+    }
+    if (!url.pathname.startsWith("/api/")) return;
+    reply.header("Cache-Control", "no-store");
+    if (!matches(readCookie(request, cookieName), token)) {
+      throw new StudioError(401, "token", "Studio를 실행한 터미널에 나온 주소로 다시 열어 주세요.");
+    }
+    if (request.method !== "GET" && origin === undefined) throw new StudioError(403, "origin", "출처를 확인할 수 없는 요청입니다.");
+  });
+
+  app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, _request, reply) => {
+    if (error instanceof StudioError) {
+      return reply.status(error.status).send({ code: error.code, message: error.message, ...error.detail });
+    }
+    const status = error.statusCode ?? 500;
+    if (status >= 500) console.error(error);
+    return reply.status(status).send({ code: "error", message: status >= 500 ? `처리하지 못했습니다: ${error.message}` : "요청 형식이 올바르지 않습니다." });
+  });
+
+  app.get("/api/state", () => studio.state());
+
+  app.post<{ Body: { path: string } }>("/api/project", { schema: body({ path: text(4096) }) }, async (request) => {
+    await studio.open(request.body.path.trim().replace(/^"(.*)"$/, "$1"));
+    return studio.state();
+  });
+
+  app.post<{ Body: { fingerprint: string } }>("/api/project/trust", { schema: body({ fingerprint: text(128) }) }, async (request) => {
+    await studio.trust(request.body.fingerprint);
+    return studio.state();
+  });
+
+  app.get("/api/posts", () => studio.workspace.posts.list());
+
+  app.get<{ Params: { "*": string } }>("/api/posts/*", (request) => studio.workspace.posts.read(request.params["*"]));
+
+  app.put<{ Params: { "*": string }; Body: { source: string; baseHash: string | null } }>("/api/posts/*", {
+    schema: body({ source: { type: "string" }, baseHash: { type: ["string", "null"] } })
+  }, (request) => studio.workspace.posts.save(request.params["*"], request.body.source, request.body.baseHash));
+
+  app.get<{ Params: { "*": string } }>("/api/snapshots/*", (request) => studio.workspace.snapshots.list(request.params["*"]));
+
+  app.post<{ Params: { "*": string }; Body: { source: string } }>("/api/snapshots/*", { schema: body({ source: { type: "string" } }) }, async (request) => {
+    await studio.workspace.snapshots.add(request.params["*"], Buffer.from(request.body.source, "utf8"), true);
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string; "*": string } }>("/api/snapshot/:id/*", async (request) => ({
+    source: await studio.workspace.snapshots.read(request.params["*"], request.params.id)
+  }));
+
+  app.post<{ Body: { source: string } }>("/api/format", { schema: body({ source: { type: "string" } }) }, async (request) => {
+    const result = await runCommand(studio.workspace.project, "format", [], request.body.source);
+    if (result.code !== 0) throw new StudioError(502, "command", `포맷을 실행하지 못했습니다. ${result.stderr.trim().slice(-400)}`);
+    return { source: result.stdout.replace(/\r\n?/g, "\n") };
+  });
+
+  app.post("/api/check", async () => {
+    await studio.workspace.checks.run();
+    return studio.workspace.checks.status;
+  });
+
+  app.post("/api/preview", async () => {
+    await studio.workspace.preview.ensure();
+    return studio.workspace.preview.status;
+  });
+
+  app.get("/api/events", (request, reply) => {
+    reply.hijack();
+    const stream = reply.raw;
+    stream.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Content-Type-Options": "nosniff" });
+    stream.write("retry: 1000\n\n");
+    const unsubscribe = studio.subscribe((event) => stream.write(`data: ${JSON.stringify(event)}\n\n`));
+    const ping = setInterval(() => stream.write(": ping\n\n"), 20_000);
+    request.raw.on("close", () => {
+      clearInterval(ping);
+      unsubscribe();
+    });
+  });
+
+  app.register(fastifyStatic, { root: webDir });
+  return { app, token };
+}
+
+function matches(value: string, expected: string): boolean {
+  const a = Buffer.from(value);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function readCookie(request: FastifyRequest, name: string): string {
+  for (const part of (request.headers.cookie ?? "").split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key === name) return value.join("=");
+  }
+  return "";
+}

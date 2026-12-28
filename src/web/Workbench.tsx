@@ -1,0 +1,292 @@
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Issue, PostSummary, StudioState } from "../shared/types.ts";
+import { api, listen } from "./api.ts";
+import { Comparison, Dialog, History } from "./Dialogs.tsx";
+import { DocumentSession, type SaveState } from "./document-session.ts";
+import { MarkdownEditor } from "./editor.ts";
+import { findHeadings } from "./headings.ts";
+import { PostList } from "./PostList.tsx";
+import { PreviewPane } from "./PreviewPane.tsx";
+import { Problems } from "./Problems.tsx";
+
+const SAVE_LABEL: Record<SaveState["kind"], string> = { saved: "저장됨", dirty: "입력 중", saving: "저장 중", conflict: "저장 멈춤", error: "저장하지 못함" };
+
+function useStored<T extends string | number | boolean>(key: string, initial: T): [T, (value: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(key) ?? "") as T;
+    } catch {
+      return initial;
+    }
+  });
+  return [value, (next) => {
+    setValue(next);
+    localStorage.setItem(key, JSON.stringify(next));
+  }];
+}
+
+const pathFromHash = () => {
+  try {
+    return decodeURIComponent(location.hash.slice(1)) || null;
+  } catch {
+    return null;
+  }
+};
+
+type Props = { initial: StudioState; onReload: (state: StudioState) => void; onSwitch: () => void };
+
+export function Workbench({ initial, onReload, onSwitch }: Props) {
+  const [posts, setPosts] = useState<PostSummary[]>([]);
+  const [check, setCheck] = useState(initial.check);
+  const [preview, setPreview] = useState(initial.preview);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [save, setSave] = useState<SaveState>({ kind: "saved" });
+  const [online, setOnline] = useState(true);
+  const [notice, setNotice] = useState("");
+  const [dialog, setDialog] = useState<"history" | "conflict" | { formatted: string } | null>(null);
+  const [showList, setShowList] = useStored<boolean>("studio.list", true);
+  const [showPreview, setShowPreview] = useStored<boolean>("studio.preview", true);
+  const [showProblems, setShowProblems] = useStored<boolean>("studio.problems", false);
+  const [share, setShare] = useStored<number>("studio.split", 50);
+
+  const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<MarkdownEditor | null>(null);
+  const session = useRef<DocumentSession | null>(null);
+  const opening = useRef(0);
+  const pendingLine = useRef<number | null>(null);
+
+  const loadPosts = useCallback(() => {
+    api.posts().then(setPosts, (error: Error) => setNotice(error.message));
+  }, []);
+
+  const closeDocument = useCallback(() => {
+    session.current?.dispose();
+    session.current = null;
+    editor.current?.destroy();
+    editor.current = null;
+    setCurrent(null);
+    setText("");
+    setSave({ kind: "saved" });
+  }, []);
+
+  const openPost = useCallback(async (path: string, line?: number) => {
+    if (session.current?.path === path) {
+      if (line) editor.current?.goToLine(line);
+      return;
+    }
+    const ticket = (opening.current += 1);
+    // Never leave a post whose text is not on disk yet.
+    if (session.current && !(await session.current.flush())) {
+      if (session.current.state.kind === "conflict") setDialog("conflict");
+      else setNotice("저장하지 못한 내용이 있어 다른 글로 이동하지 않았습니다.");
+      return;
+    }
+    try {
+      const document = await api.read(path);
+      if (ticket !== opening.current || !host.current) return;
+      closeDocument();
+      setNotice("");
+      const next = new DocumentSession(document, api, {
+        onState: setSave,
+        onReplace: (source) => {
+          editor.current?.replace(source);
+          setText(source);
+        },
+        isComposing: () => editor.current?.composing ?? false
+      });
+      session.current = next;
+      editor.current = new MarkdownEditor(host.current, document.source, (value) => {
+        next.edit(value);
+        setText(value);
+      });
+      setCurrent(path);
+      setText(document.source);
+      pendingLine.current = line ?? null;
+      history.replaceState(null, "", `#${encodeURIComponent(path)}`);
+    } catch (error) {
+      setNotice(error instanceof Error && error.message !== "conflict" ? error.message : `글을 찾을 수 없습니다: ${path}`);
+    }
+  }, [closeDocument]);
+
+  // The effects below subscribe once and read the latest state through refs.
+  useEffect(() => {
+    const stop = listen((event) => {
+      if (event.type === "check") setCheck(event.check);
+      if (event.type === "preview") setPreview(event.preview);
+      if (event.type === "project") api.state().then(onReload, () => undefined);
+      if (event.type === "file") {
+        loadPosts();
+        if (event.path === session.current?.path) session.current.external(event.hash);
+      }
+    }, () => {
+      setOnline(true);
+      loadPosts();
+      void session.current?.refresh();
+      api.state().then((state) => {
+        if (!state.project?.trusted) return onReload(state);
+        setCheck(state.check);
+        setPreview(state.preview);
+      }, (error: Error) => setNotice(error.message));
+    }, () => setOnline(false));
+    const first = pathFromHash();
+    if (first) void openPost(first);
+    return () => {
+      stop();
+      session.current?.dispose();
+      editor.current?.destroy();
+      session.current = null;
+      editor.current = null;
+    };
+  }, [loadPosts, onReload, openPost]);
+
+  useEffect(() => {
+    const leave = (event: BeforeUnloadEvent) => {
+      if (!session.current?.hasUnsavedText) return;
+      void session.current.flush();
+      event.preventDefault();
+    };
+    const keys = (event: globalThis.KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.code === "KeyS") {
+        event.preventDefault();
+        void session.current?.flush();
+      }
+    };
+    addEventListener("beforeunload", leave);
+    addEventListener("keydown", keys);
+    return () => {
+      removeEventListener("beforeunload", leave);
+      removeEventListener("keydown", keys);
+    };
+  }, []);
+
+  const mine = useMemo(() => check.issues.filter((issue) => issue.file === current), [check.issues, current]);
+  useEffect(() => {
+    // Line numbers only match once the checked text is the text on screen.
+    if (save.kind === "saved") editor.current?.showIssues(mine);
+  }, [mine, save.kind]);
+  useEffect(() => {
+    if (current && pendingLine.current) editor.current?.goToLine(pendingLine.current);
+    pendingLine.current = null;
+  }, [current]);
+  useEffect(() => {
+    if (save.kind !== "conflict") setDialog((value) => (value === "conflict" ? null : value));
+  }, [save.kind]);
+
+  const headings = useMemo(() => findHeadings(text), [text]);
+  const post = posts.find((entry) => entry.path === current);
+  const invalidInfo = mine.some((issue) => issue.rule === "frontmatter" && issue.severity === "block");
+  const staleReason = !current ? null
+    : save.kind === "conflict" || save.kind === "error" ? "저장되지 않은 내용이 있어 미리보기가 최신이 아닙니다."
+    : invalidInfo ? "글 정보에 오류가 있어 미리보기가 최신이 아닙니다. 문제를 고치면 다시 갱신됩니다." : null;
+  const freshness = staleReason ? "stale" : save.kind === "saved" ? "fresh" : "pending";
+  const blocked = mine.filter((issue) => issue.severity === "block").length;
+
+  const go = (issue: Issue) => {
+    if (posts.some((entry) => entry.path === issue.file)) void openPost(issue.file, issue.line);
+  };
+  const applyEdit = (source: string) => {
+    editor.current?.replace(source, { edit: true });
+    setDialog(null);
+    editor.current?.view.focus();
+  };
+  const format = () => {
+    api.format(text).then(({ source }) => {
+      if (source === text) setNotice("이미 포맷이 맞습니다.");
+      else setDialog({ formatted: source });
+    }, (error: Error) => setNotice(error.message));
+  };
+  const resolve = (choice: "mine" | "disk") => {
+    const deleted = save.kind === "conflict" && save.disk === null;
+    session.current?.resolve(choice).then(() => {
+      if (choice === "disk" && deleted) {
+        closeDocument();
+        loadPosts();
+      }
+    }, (error: Error) => setNotice(error.message));
+  };
+  const drag = (event: PointerEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const area = event.currentTarget.parentElement?.getBoundingClientRect();
+    if (area) setShare(Math.round(Math.min(75, Math.max(25, ((event.clientX - area.left) / area.width) * 100))));
+  };
+  const nudge = (event: KeyboardEvent) => {
+    const step = event.key === "ArrowLeft" ? -2 : event.key === "ArrowRight" ? 2 : 0;
+    if (!step) return;
+    event.preventDefault();
+    setShare(Math.min(75, Math.max(25, share + step)));
+  };
+
+  return (
+    <div className="workbench" data-list={showList} style={{ "--split": `${share}%` } as CSSProperties}>
+      {showList && <PostList posts={posts} current={current} issues={check.issues} onOpen={(path) => void openPost(path)} />}
+      <main className="desk" data-preview={showPreview && current !== null}>
+        <section className="writing" aria-label="편집">
+          <header className="pane-head" hidden={!current}>
+            <h1>{post?.title ?? current}</h1>
+            {post?.draft && <span className="tag-draft">초안</span>}
+          </header>
+          {save.kind === "conflict" && (
+            <div className="banner" role="alert">
+              <p>{save.disk ? "다른 프로그램이 이 글을 바꿨습니다. 어느 내용을 쓸지 고를 때까지 저장을 멈춥니다." : "이 글의 파일이 삭제됐습니다. 편집하던 내용은 화면에 남아 있습니다."}</p>
+              {save.disk
+                ? <button onClick={() => setDialog("conflict")}>비교하고 고르기</button>
+                : <><button onClick={() => resolve("mine")}>파일 다시 만들기</button><button onClick={() => resolve("disk")}>글 닫기</button></>}
+            </div>
+          )}
+          {save.kind === "error" && <div className="banner" role="alert"><p>{save.message} 내용은 화면에 남아 있으며 계속 다시 시도합니다.</p><button onClick={() => void session.current?.flush()}>지금 저장</button></div>}
+          <div className="editor" ref={host} />
+          {!current && <div className="start"><p>왼쪽에서 글을 고르면 편집과 미리보기가 함께 열립니다.</p></div>}
+        </section>
+        {showPreview && current && <>
+          <div
+            className="seam" data-state={freshness} role="separator" aria-orientation="vertical" aria-label="편집과 미리보기 폭"
+            aria-valuenow={share} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
+            title={staleReason ?? (freshness === "fresh" ? "미리보기가 최신입니다" : "저장하면 미리보기에 반영됩니다")}
+            onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={drag} onKeyDown={nudge}
+          />
+          <PreviewPane
+            status={preview} url={check.urls[current]} headings={headings} staleReason={staleReason}
+            onRetry={() => void api.preview().then(setPreview, (error: Error) => setNotice(error.message))}
+            onHeading={(heading) => editor.current?.goToLine(heading.line)}
+          />
+        </>}
+      </main>
+      {showProblems && <Problems check={check} current={current} onGo={go} onFormat={format} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
+      <footer className="status">
+        <button aria-pressed={showList} onClick={() => setShowList(!showList)}>글 목록</button>
+        <button aria-pressed={showPreview} onClick={() => setShowPreview(!showPreview)}>미리보기</button>
+        <button aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
+          {check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
+        </button>
+        {current && <button onClick={() => setDialog("history")}>기록</button>}
+        {current && <button onClick={format}>포맷</button>}
+        <span className="status-notice" role="status">{online ? notice : "Studio와 연결이 끊겼습니다. 터미널에서 실행 중인지 확인해 주세요."}</span>
+        {current && <span className="status-save" data-state={save.kind}>{SAVE_LABEL[save.kind]}</span>}
+        <button onClick={() => {
+          void Promise.resolve(session.current?.flush() ?? true).then((saved) => (saved ? onSwitch() : setNotice("저장하지 못한 내용이 있습니다.")));
+        }}>{initial.project?.name}</button>
+      </footer>
+
+      {dialog === "history" && current && <History path={current} text={text} onRestore={applyEdit} onClose={() => setDialog(null)} />}
+      {dialog === "conflict" && save.kind === "conflict" && save.disk && (
+        <Dialog title="어느 내용을 쓸까요?" onClose={() => setDialog(null)} actions={<>
+          <button className="primary" onClick={() => resolve("mine")}>내 내용 쓰기</button>
+          <button onClick={() => resolve("disk")}>파일의 내용 쓰기</button>
+          <button onClick={() => setDialog(null)}>나중에</button>
+        </>}>
+          <p>빨간 줄은 파일에만, 초록 줄은 내 화면에만 있습니다. 고르지 않은 쪽은 저장 기록에 남습니다.</p>
+          <Comparison before={save.disk.source} after={text} />
+        </Dialog>
+      )}
+      {typeof dialog === "object" && dialog && (
+        <Dialog title="포맷 적용" onClose={() => setDialog(null)} actions={<>
+          <button className="primary" onClick={() => applyEdit(dialog.formatted)}>적용</button>
+          <button onClick={() => setDialog(null)}>취소</button>
+        </>}>
+          <Comparison before={text} after={dialog.formatted} />
+        </Dialog>
+      )}
+    </div>
+  );
+}

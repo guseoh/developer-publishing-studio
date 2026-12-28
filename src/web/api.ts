@@ -1,0 +1,53 @@
+import type { CheckStatus, PostDocument, PostSummary, PreviewStatus, Snapshot, StudioEvent, StudioState } from "../shared/types.ts";
+import { ConflictError } from "./document-session.ts";
+
+export class ApiError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    });
+  } catch {
+    throw new ApiError("offline", "Studio와 연결이 끊겼습니다. 터미널에서 Studio가 실행 중인지 확인해 주세요.");
+  }
+  const data = await response.json().catch(() => ({})) as { code?: string; message?: string; disk?: PostDocument | null };
+  if (response.ok) return data as T;
+  if (data.code === "conflict") throw new ConflictError(data.disk ?? null);
+  if (data.code === "missing") throw new ConflictError(null);
+  throw new ApiError(data.code ?? "error", data.message ?? `요청에 실패했습니다(${response.status}).`);
+}
+
+const encode = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
+export const api = {
+  state: () => request<StudioState>("GET", "/api/state"),
+  open: (path: string) => request<StudioState>("POST", "/api/project", { path }),
+  trust: (fingerprint: string) => request<StudioState>("POST", "/api/project/trust", { fingerprint }),
+  posts: () => request<PostSummary[]>("GET", "/api/posts"),
+  read: (path: string) => request<PostDocument>("GET", `/api/posts/${encode(path)}`),
+  save: (path: string, source: string, baseHash: string | null) => request<PostDocument>("PUT", `/api/posts/${encode(path)}`, { source, baseHash }),
+  snapshots: (path: string) => request<Snapshot[]>("GET", `/api/snapshots/${encode(path)}`),
+  snapshot: (path: string, id: string) => request<{ source: string }>("GET", `/api/snapshot/${encodeURIComponent(id)}/${encode(path)}`),
+  keep: (path: string, source: string) => request<unknown>("POST", `/api/snapshots/${encode(path)}`, { source }),
+  format: (source: string) => request<{ source: string }>("POST", "/api/format", { source }),
+  check: () => request<CheckStatus>("POST", "/api/check"),
+  preview: () => request<PreviewStatus>("POST", "/api/preview")
+};
+
+/** Reconnects by itself. `onOpen` runs each time, because events may have been missed. */
+export function listen(onEvent: (event: StudioEvent) => void, onOpen: () => void, onLost: () => void): () => void {
+  const source = new EventSource("/api/events");
+  source.onopen = onOpen;
+  source.onerror = onLost;
+  source.onmessage = (message: MessageEvent<string>) => onEvent(JSON.parse(message.data) as StudioEvent);
+  return () => source.close();
+}
