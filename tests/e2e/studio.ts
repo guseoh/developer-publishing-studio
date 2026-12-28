@@ -6,6 +6,12 @@ import { createRemote, type Remote } from "../fixtures/github.ts";
 
 export { expect, post };
 
+/** Chooses a command from the menu of the open post. */
+export async function more(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "더 보기" }).click();
+  await page.getByRole("menuitem", { name }).click();
+}
+
 type Running = { url: string; stop: () => Promise<void> };
 
 async function startStudio(blog: Fixture, args: string[], env: NodeJS.ProcessEnv = {}): Promise<Running> {

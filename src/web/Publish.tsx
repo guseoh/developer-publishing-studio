@@ -8,9 +8,9 @@ const STEPS: [PublishStep, string, string][] = [
   ["build", "블로그 빌드", "발행할 내용으로 사이트를 만들어 봅니다."],
   ["push", "GitHub에 올리기", "새 브랜치로 올립니다."],
   ["pull", "PR 만들기", "main에 합치는 요청을 만듭니다."],
-  ["validate", "GitHub 검사", "보통 3분쯤 걸립니다. 창을 닫고 다른 글을 써도 됩니다."],
+  ["validate", "GitHub 검사", "보통 3분쯤 걸립니다. 닫고 다른 글을 써도 됩니다."],
   ["merge", "병합", "main에 합칩니다."],
-  ["deploy", "배포 확인", "보통 5분 안에 사이트에 나타납니다. 창을 닫아도 됩니다."]
+  ["deploy", "배포 확인", "보통 5분 안에 사이트에 나타납니다. 닫고 다른 글을 써도 됩니다."]
 ];
 const CHANGES = { added: "추가", modified: "수정", deleted: "삭제" };
 const TITLES: Record<PublishRun["state"], string> = {

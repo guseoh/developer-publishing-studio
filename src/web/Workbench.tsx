@@ -1,21 +1,24 @@
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Issue, Library, PostSummary, StudioState } from "../shared/types.ts";
 import { api, listen } from "./api.ts";
 import { Comparison, Dialog, History } from "./Dialogs.tsx";
+import { beforeClose, closeWindow } from "./app-window.ts";
 import type { Suggestions } from "./assist.ts";
 import { DocumentSession, type SaveState } from "./document-session.ts";
 import { MarkdownEditor } from "./editor.ts";
 import { AddImage, NewPost, NewSeries, Shortcuts } from "./Forms.tsx";
 import { setField } from "../shared/frontmatter.ts";
 import { findHeadings } from "./headings.ts";
-import { type Change, InfoForm, seriesChanges } from "./InfoForm.tsx";
+import { Icon } from "./Icon.tsx";
+import { type Change, InfoForm, isEditable, seriesChanges } from "./InfoForm.tsx";
+import { Menu } from "./Menu.tsx";
 import { imageTargets, linkTargets, suggestImageName } from "./names.ts";
 import { PostList } from "./PostList.tsx";
 import { PreviewPane } from "./PreviewPane.tsx";
 import { Problems } from "./Problems.tsx";
 import { describeRun, PublishSheet } from "./Publish.tsx";
-import { type CommandId, findShortcut } from "./shortcuts.ts";
+import { type CommandId, findShortcut, keysOf } from "./shortcuts.ts";
 
 const SAVE_LABEL: Record<SaveState["kind"], string> = { saved: "저장됨", dirty: "입력 중", saving: "저장 중", conflict: "저장 멈춤", error: "저장하지 못함" };
 
@@ -62,17 +65,19 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [save, setSave] = useState<SaveState>({ kind: "saved" });
   const [online, setOnline] = useState(true);
   const [notice, setNotice] = useState("");
-  const [dialog, setDialog] = useState<"history" | "conflict" | "new-post" | "new-series" | "shortcuts" | { formatted: string } | null>(null);
+  const [dialog, setDialog] = useState<"history" | "conflict" | "new-post" | "new-series" | "shortcuts" | "close" | { formatted: string } | null>(null);
   const [showList, setShowList] = useStored<boolean>("studio.list", true);
   const [showPreview, setShowPreview] = useStored<boolean>("studio.preview", true);
   const [showProblems, setShowProblems] = useStored<boolean>("studio.problems", false);
-  const [showInfo, setShowInfo] = useStored<boolean>("studio.info", false);
+  /** Shows the front matter as text below the form too. */
+  const [showSource, setShowSource] = useState(false);
   const [quoteKey, setQuoteKey] = useStored<boolean>("studio.quoteKey", true);
   const [library, setLibrary] = useState(NO_LIBRARY);
   /** Images waiting for a name and a description, one dialog at a time. */
   const [images, setImages] = useState<{ file: File; line: number }[]>([]);
   const [share, setShare] = useStored<number>("studio.split", 50);
 
+  const sheet = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<MarkdownEditor | null>(null);
   const session = useRef<DocumentSession | null>(null);
@@ -82,7 +87,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   /** Return to the text once the open dialog is gone. */
   const refocus = useRef(false);
   /** The latest values, for callbacks the editor keeps for as long as a post is open. */
-  const latest = useRef<{ run: (id: CommandId) => void; suggestions: () => Suggestions; addFiles: (files: File[]) => void }>(null!);
+  const latest = useRef<{ publishing: boolean; run: (id: CommandId) => void; goTo: (line: number) => void; suggestions: () => Suggestions; addFiles: (files: File[]) => void }>(null!);
 
   const loadPosts = useCallback(() => {
     api.posts().then(setPosts, (error: Error) => setNotice(error.message));
@@ -100,13 +105,14 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     editor.current = null;
     setCurrent(null);
     setText("");
+    setShowSource(false);
     setImages([]);
     setSave({ kind: "saved" });
   }, []);
 
   const openPost = useCallback(async (path: string, line?: number) => {
     if (session.current?.path === path) {
-      if (line) editor.current?.goToLine(line);
+      if (line) latest.current.goTo(line);
       return;
     }
     const ticket = (opening.current += 1);
@@ -118,7 +124,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     }
     try {
       const document = await api.read(path);
-      if (ticket !== opening.current || !host.current) return;
+      if (ticket !== opening.current || !host.current || !sheet.current) return;
       closeDocument();
       setNotice("");
       const next = new DocumentSession(document, api, {
@@ -130,7 +136,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         isComposing: () => editor.current?.composing ?? false
       });
       session.current = next;
-      editor.current = new MarkdownEditor(host.current, document.source, {
+      editor.current = new MarkdownEditor(sheet.current, host.current, document.source, {
         onEdit: (value) => {
           next.edit(value);
           setText(value);
@@ -140,6 +146,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       });
       setCurrent(path);
       setText(document.source);
+      sheet.current.scrollTop = 0;
       pendingLine.current = line ?? null;
       history.replaceState(null, "", `#${encodeURIComponent(path)}`);
     } catch (error) {
@@ -189,6 +196,14 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     };
   }, [loadLibrary, loadPosts, onReload, openPost]);
 
+  useEffect(() => beforeClose(async () => {
+    const saved = await (session.current?.flush() ?? true);
+    if (saved && !latest.current.publishing) return true;
+    setShown(null);
+    setImages([]);
+    setDialog("close");
+    return false;
+  }), []);
   useEffect(() => {
     const leave = (event: BeforeUnloadEvent) => {
       if (!session.current?.hasUnsavedText) return;
@@ -220,15 +235,27 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     };
   }, [quoteKey]);
 
+  const post = posts.find((entry) => entry.path === current);
   const mine = useMemo(() => check.issues.filter((issue) => issue.file === current), [check.issues, current]);
   useEffect(() => {
     // Line numbers only match once the checked text is the text on screen.
     if (save.kind === "saved") editor.current?.showIssues(mine);
   }, [mine, save.kind]);
+  const editable = useMemo(() => current !== null && isEditable(text, library), [current, text, library]);
+  useLayoutEffect(() => editor.current?.hideInfo(editable && !showSource), [current, editable, showSource]);
   useEffect(() => {
-    if (current && pendingLine.current) editor.current?.goToLine(pendingLine.current);
+    if (current && pendingLine.current) latest.current.goTo(pendingLine.current);
     pendingLine.current = null;
   }, [current]);
+  useEffect(() => {
+    // Things that went wrong stay until they are read or replaced.
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  useEffect(() => {
+    document.title = post ? `${post.title} - Publishing Studio` : "Publishing Studio";
+  }, [post?.title]);
   useEffect(() => {
     if (save.kind !== "conflict") setDialog((value) => (value === "conflict" ? null : value));
   }, [save.kind]);
@@ -241,11 +268,10 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   }, [covered]);
 
   const headings = useMemo(() => findHeadings(text), [text]);
-  const post = posts.find((entry) => entry.path === current);
-  const invalidInfo = mine.some((issue) => issue.rule === "frontmatter" && issue.severity === "block");
+  const infoIssues = mine.filter((issue) => issue.rule === "frontmatter" && issue.severity === "block");
   const staleReason = !current ? null
     : save.kind === "conflict" || save.kind === "error" ? "저장되지 않은 내용이 있어 미리보기가 최신이 아닙니다."
-    : invalidInfo ? "글 정보에 오류가 있어 미리보기가 최신이 아닙니다. 문제를 고치면 다시 갱신됩니다." : null;
+    : infoIssues.length ? "글 정보에 오류가 있어 미리보기가 최신이 아닙니다. 문제를 고치면 다시 갱신됩니다." : null;
   const freshness = staleReason ? "stale" : save.kind === "saved" ? "fresh" : "pending";
   const blocked = mine.filter((issue) => issue.severity === "block").length;
 
@@ -280,7 +306,14 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       setNotice(error.message);
     });
   };
-  const sheet = runs.find((run) => run.id === shown);
+  const shownRun = runs.find((run) => run.id === shown);
+  /** Goes to a line, or to the form when it shows that line instead. */
+  const goTo = (line: number) => {
+    if (editor.current?.goToLine(line) !== false || !sheet.current) return;
+    sheet.current.scrollTop = 0;
+    const named = mine.find((issue) => issue.line === line)?.message.match(/`(\w+)`/)?.[1];
+    sheet.current.querySelector<HTMLElement>(`[data-field="${named ?? "title"}"] :is(input, textarea, select)`)?.focus();
+  };
   const changeInfo = (changes: Change[]) => {
     if (!editor.current) return;
     try {
@@ -317,7 +350,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     }
   };
   latest.current = {
-    run, addFiles,
+    publishing: runs.some((entry) => entry.state === "running"), run, goTo, addFiles,
     suggestions: () => ({
       snippets: library.snippets,
       links: linkTargets(posts, current, check.urls),
@@ -349,24 +382,52 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     setShare(Math.min(75, Math.max(25, share + step)));
   };
 
+  const newPost = () => setDialog("new-post");
+  const switchBlog = () => {
+    void Promise.resolve(session.current?.flush() ?? true).then((saved) => (saved ? onSwitch() : setNotice("저장하지 못한 내용이 있습니다.")));
+  };
+
   return (
     <div className="workbench" data-list={showList} style={{ "--split": `${share}%` } as CSSProperties}>
-      {showList && <PostList posts={posts} current={current} issues={check.issues} onOpen={(path) => void openPost(path)} onNew={() => setDialog("new-post")} />}
+      {showList && <PostList
+        posts={posts} current={current} issues={check.issues} blog={initial.project?.name ?? ""}
+        menu={[{ label: "단축키", run: () => setDialog("shortcuts") }, { label: "다른 블로그 열기", run: switchBlog }]}
+        onOpen={(path) => void openPost(path)} onNew={newPost} onCollapse={() => setShowList(false)}
+      />}
       <main className="desk" data-preview={showPreview && current !== null}>
         <section className="writing" aria-label="편집">
-          <header className="pane-head" hidden={!current}>
-            <h1>{post?.title ?? current}</h1>
-            {post?.draft && <span className="tag-draft">초안</span>}
-            <div className="pane-actions">
-              <button onClick={() => picker.current?.click()}>이미지 넣기</button>
-              <button aria-expanded={showInfo} onClick={() => setShowInfo(!showInfo)}>글 정보</button>
-              <button className="primary" onClick={() => void (current && publish(current))}>발행</button>
-            </div>
+          <header className="pane-head">
+            {!showList && <>
+              <button className="icon-button" aria-label="글 목록 펼치기" title={`글 목록 펼치기 (${keysOf("list")})`} onClick={() => setShowList(true)}><Icon name="sidebar" /></button>
+              <button className="icon-button" aria-label="새 글" title="새 글" onClick={newPost}><Icon name="plus" /></button>
+            </>}
+            {current && <>
+              <div className="pane-title">
+                <h1>{post?.title ?? current}</h1>
+                {post?.draft && <span className="tag-draft">초안</span>}
+                <span className="status-save" data-state={save.kind}>{SAVE_LABEL[save.kind]}</span>
+              </div>
+              <div className="pane-actions">
+                <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
+                  <Icon name={mine.length || check.state === "failed" ? "alert" : "check"} />{check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
+                </button>
+                <button className="icon-button" aria-label="이미지 넣기" title="이미지 넣기" onClick={() => picker.current?.click()}><Icon name="image" /></button>
+                <Menu label="더 보기" items={[
+                  { label: "포맷", keys: keysOf("format"), run: format },
+                  { label: "저장 기록", run: () => setDialog("history") },
+                  { label: showSource ? "글 정보 원문 숨기기" : "글 정보 원문 보기", run: () => setShowSource(!showSource) },
+                  { label: "단축키", run: () => setDialog("shortcuts") }
+                ]} />
+                <button className="icon-button" aria-label="미리보기" aria-pressed={showPreview} title={`미리보기 접고 펼치기 (${keysOf("preview")})`} onClick={() => setShowPreview(!showPreview)}><Icon name="split" /></button>
+                <button className="primary" onClick={() => void publish(current)}>발행</button>
+              </div>
+            </>}
             <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(event) => {
               addFiles([...(event.target.files ?? [])]);
               event.target.value = "";
             }} />
           </header>
+          {!online && <div className="banner" role="alert"><p>Studio와 연결이 끊겼습니다. 쓰던 내용은 화면에 남아 있습니다. 계속 끊겨 있으면 내용을 복사해 두고 Studio를 다시 열어 주세요.</p></div>}
           {save.kind === "conflict" && (
             <div className="banner" role="alert">
               <p>{save.disk ? "다른 프로그램이 이 글을 바꿨습니다. 어느 내용을 쓸지 고를 때까지 저장을 멈춥니다." : "이 글의 파일이 삭제됐습니다. 편집하던 내용은 화면에 남아 있습니다."}</p>
@@ -376,12 +437,30 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
             </div>
           )}
           {save.kind === "error" && <div className="banner" role="alert"><p>{save.message} 내용은 화면에 남아 있으며 계속 다시 시도합니다.</p><button onClick={() => void session.current?.flush()}>지금 저장</button></div>}
-          {showInfo && current && <InfoForm
-            key={current} text={text} library={library} posts={posts} images={imageTargets(library.images, current).filter((image) => image.near).map((image) => image.name)}
-            onChange={changeInfo} onNewSeries={() => setDialog("new-series")}
-          />}
-          <div className="editor" ref={host} />
-          {!current && <div className="start"><p>왼쪽에서 글을 고르면 편집과 미리보기가 함께 열립니다.</p></div>}
+          <div className="sheet" ref={sheet} hidden={!current}>
+            <div className="page">
+              {current && <InfoForm
+                key={current} text={text} library={library} posts={posts} issues={infoIssues}
+                images={imageTargets(library.images, current).filter((image) => image.near).map((image) => image.name)}
+                onChange={changeInfo} onNewSeries={() => setDialog("new-series")} onWrite={() => editor.current?.view.focus()}
+              />}
+              <div className="editor" ref={host} />
+            </div>
+          </div>
+          {!current && <div className="start">
+            <h2>무엇을 쓸까요?</h2>
+            <p>목록에서 글을 고르면 편집과 미리보기가 함께 열립니다.</p>
+            <button className="primary" onClick={newPost}>새 글 쓰기</button>
+          </div>}
+          {showProblems && current && <Problems check={check} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
+          <div className="notices">
+            {runs.map((run) => (
+              <button key={run.id} className="run" data-state={run.state} title={run.title} onClick={() => setShown(run.id)}>
+                <span>{describeRun(run)}</span><span className="run-title">{run.title}</span>
+              </button>
+            ))}
+            <p className="notice" role="status">{notice}</p>
+          </div>
         </section>
         {showPreview && current && <>
           <div
@@ -393,34 +472,13 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
           <PreviewPane
             post={current} status={preview} url={check.urls[current]} headings={headings} staleReason={staleReason}
             onRetry={() => void api.preview().then(setPreview, (error: Error) => setNotice(error.message))}
-            onHeading={(heading) => editor.current?.goToLine(heading.line)}
+            onHeading={(heading) => goTo(heading.line)} onOpen={(path) => void openPost(path, 1)}
           />
         </>}
       </main>
-      {showProblems && <Problems check={check} current={current} onGo={go} onFormat={format} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
-      <footer className="status">
-        <button aria-pressed={showList} onClick={() => setShowList(!showList)}>글 목록</button>
-        <button aria-pressed={showPreview} onClick={() => setShowPreview(!showPreview)}>미리보기</button>
-        <button aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
-          {check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
-        </button>
-        {current && <button onClick={() => setDialog("history")}>기록</button>}
-        {current && <button onClick={format}>포맷</button>}
-        <button onClick={() => setDialog("shortcuts")}>단축키</button>
-        <span className="status-notice" role="status">{online ? notice : "Studio와 연결이 끊겼습니다. 터미널에서 실행 중인지 확인해 주세요."}</span>
-        {runs.map((run) => (
-          <button key={run.id} className="status-publish" data-state={run.state} title={run.title} onClick={() => setShown(run.id)}>
-            {describeRun(run)}{runs.length > 1 && ` (${run.title})`}
-          </button>
-        ))}
-        {current && <span className="status-save" data-state={save.kind}>{SAVE_LABEL[save.kind]}</span>}
-        <button onClick={() => {
-          void Promise.resolve(session.current?.flush() ?? true).then((saved) => (saved ? onSwitch() : setNotice("저장하지 못한 내용이 있습니다.")));
-        }}>{initial.project?.name}</button>
-      </footer>
 
-      {sheet && <PublishSheet
-        key={sheet.id} run={sheet} onClose={() => setShown(null)} onPrepare={() => void publish(sheet.post, true)}
+      {shownRun && <PublishSheet
+        key={shownRun.id} run={shownRun} onClose={() => setShown(null)} onPrepare={() => void publish(shownRun.post, true)}
         onIssue={(issue) => {
           // An open dialog would keep the focus from reaching the editor.
           flushSync(() => setShown(null));
@@ -429,7 +487,6 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       />}
       {dialog === "new-post" && <NewPost posts={posts} onClose={() => setDialog(null)} onCreated={(path) => {
         setDialog(null);
-        setShowInfo(true);
         loadPosts();
         void openPost(path);
       }} />}
@@ -438,6 +495,15 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         void loadLibrary();
         changeInfo(seriesChanges(id, posts));
       }} />}
+      {dialog === "close" && (
+        <Dialog title="Studio를 닫을까요?" wide={false} onClose={() => setDialog(null)} actions={<>
+          <button className="primary" onClick={() => setDialog(null)}>계속 열어 두기</button>
+          <button onClick={closeWindow}>닫기</button>
+        </>}>
+          {save.kind !== "saved" && <p>저장하지 못한 내용이 있습니다. 닫으면 사라집니다.</p>}
+          {latest.current.publishing && <p>발행이 끝나지 않았습니다. 지금 닫으면 여기서 멈추고, 다시 열면 이어서 할 수 있습니다.</p>}
+        </Dialog>
+      )}
       {dialog === "shortcuts" && <Shortcuts quoteKey={quoteKey} onQuoteKey={setQuoteKey} onClose={() => setDialog(null)} />}
       {images[0] && current && (
         <AddImage

@@ -41,3 +41,5 @@ export function keyName({ code, alt, shift }: Shortcut): string {
   const key = { ArrowUp: "↑", ArrowDown: "↓" }[code] ?? code.replace("Key", "");
   return ["Ctrl", ...(alt ? ["Alt"] : []), ...(shift ? ["Shift"] : []), key].join("+");
 }
+
+export const keysOf = (id: CommandId): string => keyName(SHORTCUTS.find((entry) => entry.id === id)!);

@@ -10,6 +10,7 @@ import { tags as t } from "@lezer/highlight";
 import type { Issue } from "../shared/types.ts";
 import { assist, contextAt, type Suggestions } from "./assist.ts";
 import { emphasize, leaveQuote, nestingWidth, placeImage, type Plan, quote, type Range, wrap } from "./edits.ts";
+import { byStudio, hiddenInfo, hideInfo, textStart } from "./hidden-info.ts";
 import type { CommandId } from "./shortcuts.ts";
 
 /** Marks a change that came from the disk, not from typing. */
@@ -43,21 +44,23 @@ const blogSyntaxPlugin = ViewPlugin.define((view) => ({
 }), { decorations: (plugin) => plugin.decorations });
 
 const theme = EditorView.theme({
-  "&": { height: "100%", fontSize: "var(--editor-size)", backgroundColor: "transparent", color: "var(--ink)" },
+  "&": { fontSize: "var(--editor-size)", backgroundColor: "transparent", color: "var(--ink)" },
   "&.cm-focused": { outline: "none" },
-  ".cm-scroller": { fontFamily: "var(--font-ui)", lineHeight: "1.75", overflow: "auto" },
-  ".cm-content": { padding: "20px 0 40vh", caretColor: "var(--accent)" },
-  ".cm-line": { padding: "0 28px 0 10px" },
+  ".cm-scroller": { fontFamily: "var(--font-ui)", lineHeight: "1.8", overflow: "auto" },
+  ".cm-content": { padding: "12px 0", caretColor: "var(--accent)" },
+  ".cm-line": { padding: "0 10px" },
   ".cm-cursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
-  ".cm-gutters": { backgroundColor: "transparent", border: "none", color: "var(--faint)", fontFamily: "var(--font-mono)", fontSize: "0.78em" },
+  ".cm-gutters": { backgroundColor: "transparent", border: "none", color: "var(--faint)", fontFamily: "var(--font-mono)", fontSize: "0.74em" },
   ".cm-lineNumbers .cm-gutterElement": { minWidth: "34px", padding: "0 6px 0 4px" },
   ".cm-gutter-lint": { width: "18px" },
-  ".cm-activeLine": { backgroundColor: "var(--active-line)" },
+  ".cm-activeLine": { backgroundColor: "transparent" },
+  "&.cm-focused .cm-activeLine": { backgroundColor: "var(--active-line)" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--ink)" },
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "var(--selection)" },
   ".cm-selectionMatch": { backgroundColor: "var(--selection-match)" },
   ".cm-blog-syntax": { color: "var(--accent-strong)", backgroundColor: "var(--accent-soft)", borderRadius: "3px" },
   ".cm-panels": { backgroundColor: "var(--surface)", color: "var(--ink)", borderColor: "var(--border)" },
+  ".cm-panels-top": { border: "1px solid var(--border)", borderRadius: "8px" },
   ".cm-panel.cm-search": { padding: "8px 28px 8px 12px", fontFamily: "var(--font-ui)", fontSize: "13px" },
   ".cm-panel.cm-search [name=close]": { fontSize: "18px", padding: "0 8px", color: "var(--muted)" },
   ".cm-textfield": { backgroundColor: "var(--bg)", border: "1px solid var(--control-border)", borderRadius: "5px", padding: "3px 7px", fontSize: "13px" },
@@ -71,7 +74,14 @@ const theme = EditorView.theme({
   ".cm-completionMatchedText": { textDecoration: "none", color: "var(--accent-strong)", fontWeight: "650" },
   ".cm-completionDetail": { flex: "1", marginLeft: "0", overflow: "hidden", color: "var(--muted)", fontStyle: "normal", textAlign: "right", textOverflow: "ellipsis" },
   ".cm-snippetField": { backgroundColor: "var(--accent-soft)" },
-  ".cm-tooltip": { backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "6px", color: "var(--ink)", fontSize: "13px" }
+  ".cm-tooltip": { backgroundColor: "var(--surface)", border: "1px solid var(--border)", borderRadius: "8px", boxShadow: "var(--shadow)", color: "var(--ink)", fontSize: "13px" }
+});
+
+/** The editor grows with its text, and the sheet around it scrolls the title along. */
+const onSheet = EditorView.theme({
+  ".cm-scroller": { overflow: "visible" },
+  ".cm-content": { padding: "12px 0 45vh", minHeight: "60vh" },
+  ".cm-gutters": { width: "var(--margin)", justifyContent: "flex-end" }
 });
 
 const phrases = EditorState.phrases.of({
@@ -125,13 +135,17 @@ function indentItem(view: EditorView): boolean {
 export class MarkdownEditor {
   readonly view: EditorView;
 
-  constructor(parent: HTMLElement, source: string, { onEdit, onFiles, suggestions }: Hooks) {
+  readonly #sheet: HTMLElement;
+
+  /** `sheet` is the element that scrolls. */
+  constructor(sheet: HTMLElement, parent: HTMLElement, source: string, { onEdit, onFiles, suggestions }: Hooks) {
+    this.#sheet = sheet;
     this.view = new EditorView({
       parent,
       state: EditorState.create({
         doc: source,
         extensions: [
-          baseExtensions, history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
+          baseExtensions, onSheet, hiddenInfo, history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
           highlightSelectionMatches(), search({ top: true }), lintGutter(), indentUnit.of("  "), assist(suggestions),
           Prec.highest(keymap.of([{ key: "Enter", run: endQuote }])),
           keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, { key: "Tab", run: indentItem, shift: indentLess }]),
@@ -177,7 +191,7 @@ export class MarkdownEditor {
   run(id: CommandId): void {
     const { view } = this;
     if (id === "up" || id === "down") {
-      view.scrollDOM.scrollBy({ top: view.defaultLineHeight * (id === "up" ? -1 : 1) });
+      this.#sheet.scrollBy({ top: view.defaultLineHeight * (id === "up" ? -1 : 1) });
       return;
     }
     const edit = EDITS[id];
@@ -222,7 +236,9 @@ export class MarkdownEditor {
     while (tail < shortest - from && current[current.length - 1 - tail] === source[source.length - 1 - tail]) tail += 1;
     this.view.dispatch({
       changes: { from, to: current.length - tail, insert: source.slice(from, source.length - tail) },
-      ...(edit ? { userEvent: "input" } : { annotations: [fromDisk.of(true), Transaction.addToHistory.of(false)] })
+      ...(edit
+        ? { userEvent: "input", annotations: byStudio.of(true) }
+        : { annotations: [byStudio.of(true), fromDisk.of(true), Transaction.addToHistory.of(false)] })
     });
   }
 
@@ -234,12 +250,20 @@ export class MarkdownEditor {
     getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
   }
 
-  goToLine(number: number): void {
+  /** Shows the front matter only in the form above the text, or as text too. */
+  hideInfo(wanted: boolean): void {
+    hideInfo(this.view, wanted);
+  }
+
+  /** Returns false for a line of the hidden front matter, which has no place on screen. */
+  goToLine(number: number): boolean {
     const { doc } = this.view.state;
     const line = doc.line(Math.min(Math.max(1, number), doc.lines));
+    if (line.from < textStart(this.view.state)) return false;
     // Focus first: after a dialog, the browser puts the cursor at the start of the text.
     this.view.focus();
     this.view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 60 }) });
+    return true;
   }
 
   showIssues(issues: Issue[]): void {

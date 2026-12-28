@@ -8,7 +8,7 @@ import type { FastifyInstance } from "fastify";
 import type { Library, StudioEvent, StudioState } from "../../src/shared/types.ts";
 import { createApp } from "../../src/server/app.ts";
 import { parseCheckOutput } from "../../src/server/checks.ts";
-import { parseDevFile, Preview } from "../../src/server/preview.ts";
+import { findCause, parseDevFile, Preview } from "../../src/server/preview.ts";
 import { loadProject } from "../../src/server/project.ts";
 import { Studio } from "../../src/server/studio.ts";
 import { createBlog, type Fixture, post, until } from "../fixtures/blog.ts";
@@ -284,4 +284,23 @@ test("새 글의 화면이 열릴 때까지 기다리고, 계속 실패하면 �
   } finally {
     server.close();
   }
+});
+
+test("개발 서버가 거절한 글과 항목을 읽는다", () => {
+  const content = path.resolve("blog/src/content/blog");
+  const output = `[content] Syncing content
+[InvalidContentEntryDataError] blog → z/web-was data does not match collection schema.
+
+  description: Too small: expected string to have >=1 characters
+  date**: **date: Required
+
+  Hint:
+    See https://docs.astro.build/ for more information.
+  Location:
+    ${path.join(content, "z", "Web-Was.md")}:0:0
+  Stack trace:
+    at getEntryData (x.js:83:22)`;
+  assert.deepEqual(findCause(output, content), { post: "z/Web-Was.md", fields: ["description", "date"] });
+  assert.equal(findCause(output, path.resolve("other")), null);
+  assert.equal(findCause("Error: port in use", content), null);
 });

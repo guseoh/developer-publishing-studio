@@ -9,13 +9,14 @@
   },
   "scripts": {
     "start": "node src/server/main.ts",
-    "shortcut": "node src/server/shortcut.ts",
+    "app": "node app/install.ts",
     "build": "vite build",
     "dev": "node --watch-path=src/server src/server/main.ts --no-open",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tests/unit/*.test.ts\"",
     "test:blog": "node --test tests/blog/contract.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:app": "node --test tests/app/app.test.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

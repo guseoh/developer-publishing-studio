@@ -15,6 +15,7 @@ for (const name of readdirSync(dir, { recursive: true })) {
   posts.push({ path: file, url: "/blog/" + file.slice(0, -3) + "/" });
   readFileSync(path.join(dir, name), "utf8").split(/\\r?\\n/).forEach((line, i) => {
     const add = (rule, severity, message) => issues.push({ file: dir + "/" + file, line: i + 1, rule, severity, message });
+    if (line === 'description: ""') issues.push({ file: dir + "/" + file, line: 1, rule: "frontmatter", severity: "block", message: "frontmatter에 \`description\`가 필요합니다." });
     if (line === 'title: ""') add("frontmatter", "block", "제목이 필요합니다.");
     if (line.includes("[[없는 글]]")) add("wikilink", "block", "연결할 수 없는 링크입니다: [[없는 글]]");
     if (line.startsWith("#### ")) add("heading", "warn", "heading 단계를 건너뜁니다.");
@@ -53,7 +54,14 @@ answer({ path: target + ".md", category }, 0);
 // Behaves like `astro dev`: records itself in .astro/dev.json and reloads pages on change.
 const astro = `
 import { createServer } from "node:http";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const content = path.resolve("src/content/blog");
+for (const name of readdirSync(content, { recursive: true })) {
+  if (!name.endsWith(".md") || !readFileSync(path.join(content, name), "utf8").includes('description: ""')) continue;
+  console.error("[InvalidContentEntryDataError] blog → " + name + " data does not match collection schema.\\n\\n  description: Too small\\n\\n  Hint:\\n    See the docs.\\n  Location:\\n    " + path.join(content, name) + ":0:0\\n  Stack trace:\\n    at x");
+  process.exit(1);
+}
 const server = createServer((request, response) => {
   const url = new URL(request.url, "http://localhost");
   let source = "";

@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { expect, post, test } from "./studio.ts";
+import { expect, more, post, test } from "./studio.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const editor = (page: Page) => page.getByRole("textbox", { name: "Markdown 원문" });
@@ -31,7 +31,7 @@ async function give(page: Page, kind: "paste" | "drop", files: { name: string; t
 }
 
 test("새 글 하나를 처음부터 끝까지 쓴다", async ({ desk: { page, blog } }) => {
-  await page.getByRole("button", { name: "새 글" }).click();
+  await page.getByRole("button", { name: "새 글", exact: true }).click();
   const create = page.getByRole("dialog", { name: "새 글" });
   await create.getByLabel("제목").fill("페치 조인: 왜 필요할까?");
   await create.getByLabel("폴더/파일 이름").fill("Jpa/Fetch");
@@ -102,7 +102,6 @@ draft: true
 test("글 정보 폼은 고친 줄만 바꾸고, 해석할 수 없으면 잠근다", async ({ desk: { page, blog, open } }) => {
   await open("윈도우 글");
   const before = await readFile(blog.file("jpa/crlf.md"), "utf8");
-  await page.getByRole("button", { name: "글 정보" }).click();
   const title = info(page).getByLabel("제목");
   await title.press("End");
   await title.pressSequentially(" 편집");
@@ -110,6 +109,7 @@ test("글 정보 폼은 고친 줄만 바꾸고, 해석할 수 없으면 잠근�
   await info(page).getByLabel("작성일").fill("2026-12-24");
   await expect.poll(() => readFile(blog.file("jpa/crlf.md"), "utf8")).toBe(before.replace('"윈도우 글"', '"윈도우 글 편집"').replace("2026-12-01", "2026-12-24"));
 
+  await more(page, "글 정보 원문 보기");
   await info(page).getByText("다른 항목").click();
   await info(page).getByLabel("검증 환경").fill("Java: 21\nSpring Boot: 3.5");
   await info(page).getByLabel("다루는 것").fill("첫째\n\n둘째");
@@ -133,7 +133,7 @@ test("글 정보 폼은 고친 줄만 바꾸고, 해석할 수 없으면 잠근�
 
 test("폼에서도 한글 조합 중에는 글을 바꾸지 않는다", async ({ desk: { page, open } }) => {
   await open("하나");
-  await page.getByRole("button", { name: "글 정보" }).click();
+  await more(page, "글 정보 원문 보기");
   await info(page).getByLabel("제목").press("End");
   const input = await page.context().newCDPSession(page);
   await input.send("Input.imeSetComposition", { text: "구", selectionStart: 1, selectionEnd: 1 });
@@ -146,7 +146,7 @@ test("폼에서도 한글 조합 중에는 글을 바꾸지 않는다", async ({
 
 test("새 시리즈를 만들어 바로 쓴다", async ({ desk: { page, blog, open } }) => {
   await open("하나");
-  await page.getByRole("button", { name: "글 정보" }).click();
+  await more(page, "글 정보 원문 보기");
   await info(page).getByLabel("시리즈").selectOption({ label: "새 시리즈 만들기…" });
   const dialog = page.getByRole("dialog", { name: "새 시리즈" });
   await dialog.getByLabel("제목").fill("운영 기록: 배포");
@@ -230,7 +230,7 @@ test("조합 중인 글자를 끝낸 뒤 단축키를 적용한다", async ({ de
 
 test("Ctrl+X를 잘라내기로 되돌릴 수 있다", async ({ desk: { page, open } }) => {
   await open("하나");
-  await page.getByRole("button", { name: "단축키" }).click();
+  await more(page, "단축키");
   expect(await violations(page)).toEqual([]);
   await page.getByLabel("Ctrl+X를 잘라내기 대신 인용에 쓰기").uncheck();
   await page.getByRole("button", { name: "닫기" }).click();
@@ -296,4 +296,37 @@ test("대화 상자를 닫으면 쓰던 자리로 돌아온다", async ({ desk }
   await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
   await page.keyboard.type(" 다");
   await expect(active).toHaveText("쓰던 줄 가 나 다");
+});
+
+test("숨긴 글 정보는 모두 선택해 지워도 남는다", async ({ desk: { page, blog, open } }) => {
+  await open("하나");
+  await expect(editor(page)).not.toContainText("category");
+  await editor(page).click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("새로 쓴 글");
+  await page.keyboard.press("Control+s");
+  const [head] = post("하나").split("\n\n");
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${head}\n새로 쓴 글`);
+  await info(page).getByLabel("제목").fill("하나 둘");
+  await editor(page).click();
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(post("하나"));
+  await more(page, "글 정보 원문 보기");
+  await expect(editor(page)).toContainText("category: JPA");
+});
+
+test("제목에서 Enter를 누르면 설명을 거쳐 본문으로 간다", async ({ desk: { page, blog, open } }) => {
+  await open("하나");
+  await info(page).getByLabel("제목").press("Enter");
+  await expect(info(page).getByLabel("설명")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.type("첫 문장");
+  await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(post("하나").replace("---\n\n", "---\n첫 문장\n"));
 });

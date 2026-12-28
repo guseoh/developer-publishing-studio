@@ -61,6 +61,8 @@ export type PreviewStatus = {
   /** True when Studio started the server and will stop it. */
   owned?: boolean;
   message?: string;
+  /** The post whose front matter the dev server refused, and the entries it named. */
+  cause?: { post: string; fields: string[] };
 };
 
 export type CheckStatus = {
