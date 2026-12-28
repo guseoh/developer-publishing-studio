@@ -7,16 +7,21 @@ import { promisify } from "node:util";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 // Paths arrive through the environment, so no character in them is read as code.
+// The usual WScript.Shell turns Hangul in paths into "??" on some systems. Explorer's
+// own object does not, but it can only edit a shortcut file that already exists.
 const SCRIPT = `
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $folder = if ($env:STUDIO_FOLDER) { $env:STUDIO_FOLDER } else { [Environment]::GetFolderPath('Desktop') }
-$file = Join-Path $folder 'Developer Publishing Studio.lnk'
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut($file)
-$link.TargetPath = $env:STUDIO_NODE
+$name = 'Developer Publishing Studio.lnk'
+$file = Join-Path $folder $name
+[IO.File]::WriteAllBytes($file, [byte[]]@())
+$link = (New-Object -ComObject Shell.Application).NameSpace([object]$folder).ParseName($name).GetLink
+$link.Path = $env:STUDIO_NODE
 $link.Arguments = '"' + $env:STUDIO_MAIN + '"'
 $link.WorkingDirectory = $env:STUDIO_ROOT
-$link.WindowStyle = 7
+$link.ShowCommand = 7
 $link.Save()
 $file
 `;

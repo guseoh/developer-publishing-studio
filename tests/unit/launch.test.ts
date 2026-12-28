@@ -44,9 +44,10 @@ test("Windows 바로가기는 이 Studio를 실행한다", { skip: process.platf
   await mkdir(folder);
   const file = await createShortcut(folder);
   assert.equal(path.dirname(file), folder);
-  const script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LINK); $l.TargetPath; $l.Arguments; $l.WorkingDirectory";
+  const script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $l = (New-Object -ComObject Shell.Application).NameSpace([object](Split-Path -LiteralPath $env:LINK)).ParseName((Split-Path -Leaf $env:LINK)).GetLink; $l.Path; $l.Arguments; $l.WorkingDirectory; $l.ShowCommand";
   const lines = execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { env: { ...process.env, LINK: file }, encoding: "utf8" }).trim().split(/\r?\n/);
   assert.equal(lines[0]?.toLowerCase(), process.execPath.toLowerCase());
   assert.equal(lines[1], `"${path.resolve("src/server/main.ts")}"`);
   assert.equal(lines[2], path.resolve("."));
+  assert.equal(lines[3], "7");
 });
