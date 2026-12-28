@@ -63,7 +63,7 @@ export const api = {
   check: () => request<CheckStatus>("POST", "/api/check"),
   render: (path: string, source: string) => request<{ html: string }>("POST", `/api/render/${encode(path)}`, { source }),
   publish: (post: string) => request<PublishRun>("POST", "/api/publish", { post }),
-  approvePublish: (id: string, message: string) => request<PublishRun>("POST", `/api/publish/${id}/approve`, { message }),
+  approvePublish: (id: string, message: string, previewId: string) => request<PublishRun>("POST", `/api/publish/${id}/approve`, { message, previewId }),
   resumePublish: (id: string) => request<PublishRun>("POST", `/api/publish/${id}/resume`),
   cancelPublish: (id: string, closePull = false) => request<unknown>("POST", `/api/publish/${id}/cancel`, { closePull }),
   publishComparison: (id: string) => request<{ before: string; after: string }>("GET", `/api/publish/${id}/comparison`)

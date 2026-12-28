@@ -12,6 +12,7 @@ import { Publisher } from "../../src/server/publish.ts";
 import { SnapshotStore } from "../../src/server/snapshots.ts";
 import { post, until } from "../fixtures/blog.ts";
 import { createRemote, type Remote } from "../fixtures/github.ts";
+import { launchPreview } from "../fixtures/preview.ts";
 
 const DRAFT = "draft: true\n";
 const FILE = "src/content/blog/jpa/new.md";
@@ -19,10 +20,10 @@ let remote: Remote;
 let publisher: Publisher;
 const extra: Publisher[] = [];
 
-async function createPublisher(): Promise<Publisher> {
+async function createPublisher(previewLifetime?: number): Promise<Publisher> {
   const project = await loadProject(remote.blog.root);
   const posts = new PostStore(project.contentDir, new SnapshotStore(remote.blog.data, project.root));
-  const created = new Publisher(project, posts, remote.blog.data, () => undefined, { poll: 20, github: (name) => new GitHub(name, remote.execute) });
+  const created = new Publisher(project, posts, remote.blog.data, () => undefined, { poll: 20, github: (name) => new GitHub(name, remote.execute), previewLifetime });
   await created.start();
   return created;
 }
@@ -67,10 +68,21 @@ test("새 글을 PR로 발행하고 배포까지 확인한다", async () => {
   // Nothing has left this computer or changed on it yet.
   assert.match(await local("jpa/new.md"), /draft: true/);
   assert.equal(remote.origin("branch", "--list"), "* main");
-  assert.deepEqual(await leftovers(), []);
+  assert.ok(run.preview);
+  assert.ok((await leftovers()).some((name) => name.includes(".preview")));
+  assert.equal(remote.git("worktree", "list").split("\n").length, 1);
+  const preview = run.preview;
+  const { cookie } = await launchPreview(preview.url);
+  const article = new URL("/blog/jpa/new/", preview.url);
+  assert.equal((await fetch(article)).status, 401);
+  const html = await (await fetch(article, { headers: { cookie } })).text();
+  assert.match(html, /새 글/);
+  assert.doesNotMatch(html, /draft: true/);
   assert.ok(existsSync(path.join(remote.blog.root, "node_modules/astro/package.json")), "블로그의 node_modules는 그대로여야 한다");
 
-  await publisher.approve(run.id, "post: 새 글\n\n설명 줄");
+  await publisher.approve(run.id, "post: 새 글\n\n설명 줄", run.preview!.id);
+  await assert.rejects(fetch(article));
+  assert.deepEqual(await leftovers(), []);
   const done = await reaches("done");
   assert.deepEqual(done.notes, []);
   assert.match(done.url ?? "", /\/blog\/jpa\/new\/$/);
@@ -107,10 +119,81 @@ test("발행을 막는 문제가 있으면 아무것도 바꾸지 않고 멈춘�
 test("확인한 뒤 글을 고치면 다시 확인하게 한다", async () => {
   const run = await review();
   await writeFile(remote.blog.file("jpa/new.md"), post("새 글", "더 씀", DRAFT));
-  const result = await publisher.approve(run.id, "post: 새 글");
+  const result = await publisher.approve(run.id, "post: 새 글", run.preview!.id);
   assert.equal(result.state, "failed");
   assert.match(result.message ?? "", /확인한 뒤에 파일이 바뀌었습니다/);
   assert.equal(remote.origin("branch", "--list"), "* main");
+  assert.deepEqual(await leftovers(), []);
+});
+
+test("글을 다시 확인하면 이전 미리보기와 승인 식별자는 사용할 수 없다", async () => {
+  const first = (await review()).preview!;
+  await writeFile(remote.blog.file("jpa/new.md"), post("새 글", "변경된 확인 대상", DRAFT));
+  const again = await review();
+  assert.notEqual(again.preview!.id, first.id);
+  assert.notEqual(again.preview!.tree, first.tree);
+  await assert.rejects(fetch(first.url));
+  await assert.rejects(publisher.approve(again.id, again.commitMessage, first.id), /확인 대상이 바뀌었거나 만료/);
+  assert.equal(remote.origin("branch", "--list"), "* main");
+  const second = again.preview!;
+  await publisher.cancel(again.id);
+  await assert.rejects(fetch(second.url));
+  assert.deepEqual(await leftovers(), []);
+});
+
+test("기준 브랜치가 승인 전 또는 CI 중에 바뀌면 같은 tree를 다시 확인해야 한다", async () => {
+  const first = await review();
+  remote.commit({ "unrelated.txt": "remote change" });
+  const stale = await publisher.approve(first.id, first.commitMessage, first.preview!.id);
+  assert.equal(stale.state, "failed");
+  assert.match(stale.message!, /기준 브랜치가 바뀌었습니다/);
+  assert.equal(remote.state().pulls.length, 0);
+  const again = await review();
+  remote.change({ check: "pending" });
+  await publisher.approve(again.id, again.commitMessage, again.preview!.id);
+  await reaches("running", "validate");
+  await until(() => remote.calls().includes("check-runs"));
+  remote.commit({ "another.txt": "new base" });
+  remote.change({ check: "success" });
+  const failed = await reaches("failed", "merge");
+  assert.match(failed.message!, /기준 브랜치가 바뀌었습니다/);
+  assert.deepEqual(failed.retry, ["prepare"]);
+  assert.equal(remote.state().pulls[0]?.merged, false);
+  assert.deepEqual(await leftovers(), []);
+});
+
+test("빌드 결과에 발행 페이지가 없으면 미리보기나 승인을 허용하지 않는다", async () => {
+  await writeFile(remote.blog.file("jpa/new.md"), post("새 글", "미리보기 빌드 누락", DRAFT));
+  await publisher.prepare("jpa/new.md");
+  const failed = await reaches("failed", "build");
+  assert.match(failed.message!, /페이지를 찾을 수 없습니다/);
+  assert.equal(failed.preview, undefined);
+  assert.deepEqual(await leftovers(), []);
+});
+
+test("검토 시간이 만료되면 서버, 산출물 및 승인 대상이 모두 사라진다", async () => {
+  await publisher.close();
+  publisher = await createPublisher(500);
+  const run = await review();
+  const preview = run.preview!;
+  const failed = await reaches("failed", "build");
+  assert.match(failed.message!, /미리보기가 만료/);
+  await until(async () => (await leftovers()).length === 0);
+  await assert.rejects(fetch(preview.url));
+  await assert.rejects(publisher.approve(run.id, run.commitMessage, preview.id));
+  assert.equal(remote.state().pulls.length, 0);
+});
+
+test("리뷰 중 Studio를 종료하면 미리보기 서버와 빌드가 제거되고 다시 승인하지 않는다", async () => {
+  const run = await review();
+  const preview = run.preview!;
+  await publisher.close();
+  await assert.rejects(fetch(preview.url));
+  assert.deepEqual(await leftovers(), []);
+  const next = await createPublisher();
+  extra.push(next);
+  assert.deepEqual(next.runs, []);
+  assert.equal(remote.state().pulls.length, 0);
 });
 
 test("이미 발행한 글은 바뀐 파일만 올리고 쓰지 않는 이미지는 지운다", async () => {
@@ -120,7 +203,7 @@ test("이미 발행한 글은 바뀐 파일만 올리고 쓰지 않는 이미지
   const run = await review("jpa/one.md");
   assert.deepEqual(run.files.map((file) => `${file.change} ${path.posix.basename(file.path)}`).sort(), ["added better.png", "deleted one.png", "modified one.md"]);
   assert.equal(run.commitMessage, "post: 하나 수정");
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   await reaches("done");
   assert.equal(remote.git("status", "--short", "--", "src/content/blog/jpa/one.md", "src/content/blog/jpa/one.png", "src/content/blog/jpa/better.png"), "");
 
@@ -141,7 +224,7 @@ test("로컬이 뒤처져 있어도 고치지 않은 파일은 최신 것을 남
   await writeFile(remote.blog.file("jpa/one.md"), post("하나", "내 수정\n\n![그림](one.png)"));
   const run = await review("jpa/one.md");
   assert.deepEqual(run.files, [{ path: "src/content/blog/jpa/one.md", change: "modified" }]);
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   await reaches("done");
   assert.equal(remote.origin("show", "main:src/content/blog/jpa/one.png"), "newer");
   assert.equal(await local("jpa/one.png"), "newer");
@@ -151,7 +234,7 @@ test("GitHub 검사에 실패하면 병합하지 않고, 고치면 같은 PR에 
   remote.change({ check: "failure" });
   const run = await review();
   const main = remote.origin("rev-parse", "main");
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   const failed = await reaches("failed");
   assert.equal(failed.step, "validate");
   assert.match(failed.link?.url ?? "", /actions\/runs/);
@@ -165,7 +248,7 @@ test("GitHub 검사에 실패하면 병합하지 않고, 고치면 같은 PR에 
   const again = await review();
   assert.equal(again.pull?.number, 1);
   remote.change({ check: "success" });
-  await publisher.approve(again.id, again.commitMessage);
+  await publisher.approve(again.id, again.commitMessage, again.preview!.id);
   await reaches("done");
   assert.equal(remote.state().pulls.length, 1);
   assert.match(remote.origin("show", `main:${FILE}`), /고침/);
@@ -176,7 +259,7 @@ test("실패한 발행은 PR을 닫고 브랜치까지 지우거나, 기록만 �
   remote.change({ check: "failure" });
   const fail = async () => {
     const run = await review();
-    await publisher.approve(run.id, run.commitMessage);
+    await publisher.approve(run.id, run.commitMessage, run.preview!.id);
     return reaches("failed", "validate");
   };
   const first = await fail();
@@ -197,7 +280,7 @@ test("실패한 발행은 PR을 닫고 브랜치까지 지우거나, 기록만 �
 test("닫으려는 PR이 그 사이 바뀌었으면 지우지 않는다", async () => {
   remote.change({ check: "failure" });
   const run = await review();
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   await reaches("failed", "validate");
   const { branch } = remote.state().pulls[0]!;
   const ours = remote.origin("rev-parse", branch);
@@ -216,7 +299,7 @@ test("닫으려는 PR이 그 사이 바뀌었으면 지우지 않는다", async 
 test("다시 시작하면 이어서 기다리고, 병합은 다시 확인받는다", async () => {
   remote.change({ check: "pending" });
   const run = await review();
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   await reaches("running", "validate");
   await until(() => remote.calls().includes("check-runs"));
   await publisher.close();
@@ -255,7 +338,7 @@ test("GitHub CLI를 쓸 수 없으면 브랜치를 올리고 직접 병합하기
   remote.change({ login: false });
   const run = await review();
   assert.match(run.manual ?? "", /gh auth login/);
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   const waiting = await reaches("waiting", "pull");
   assert.match(waiting.link?.url ?? "", /^https:\/\/github\.com\/test\/blog\/compare\/main\.\.\.post%2Fnew-\d{8}-\d{6}\?expand=1$/);
   const branch = remote.origin("for-each-ref", "--format=%(refname:short)", "refs/heads/post");
@@ -266,7 +349,7 @@ test("GitHub CLI를 쓸 수 없으면 브랜치를 올리고 직접 병합하기
 test("규칙이 병합을 거절하면 직접 병합하기를 기다린다", async () => {
   remote.change({ refuse: "Repository rule violations found" });
   const run = await review();
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   assert.match((await reaches("waiting", "merge")).message ?? "", /Repository rule violations found/);
   remote.merge(1);
   await reaches("done");
@@ -275,7 +358,7 @@ test("규칙이 병합을 거절하면 직접 병합하기를 기다린다", asy
 test("PR을 닫거나 다른 커밋을 올리면 병합하지 않는다", async () => {
   remote.change({ check: "pending" });
   const run = await review();
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   await until(() => remote.state().pulls[0]);
   const { pulls } = remote.state();
   const branch = pulls[0]!.branch;
@@ -299,7 +382,7 @@ test("PR을 닫거나 다른 커밋을 올리면 병합하지 않는다", async 
 test("연결이 끊기면 기다렸다가 이어서 진행한다", async () => {
   remote.change({ check: "pending" });
   const run = await review();
-  await publisher.approve(run.id, run.commitMessage);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   await until(() => remote.calls().includes("check-runs"));
   remote.change({ offline: true });
   await until(() => publisher.runs[0]?.message?.includes("다시 시도하고 있습니다"));
@@ -328,7 +411,7 @@ test("여러 글이 쓰는 이미지의 이름을 바꾸면 한 번에 발행한
     `added ${content}/flow.png`, `deleted ${content}/old.png`, `modified ${content}/draft.md`, `modified ${content}/one.md`, `modified ${content}/two.md`
   ]);
   assert.match(run.notes[0] ?? "", /다른 글 2개의 이미지 주소도 함께/);
-  await publisher.approve(run.id, "post: 하나 수정");
+  await publisher.approve(run.id, "post: 하나 수정", run.preview!.id);
   await reaches("done");
   assert.equal(remote.origin("show", `main:${content}/two.md`), uses("둘", "flow.png").trim());
   assert.equal(remote.origin("show", `main:${content}/draft.md`), post("초안", "![[flow.png]]", DRAFT).trim());

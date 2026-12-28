@@ -287,6 +287,7 @@ dialog footer button:not(.primary) { border-color: var(--control-border); }
 .publish-message { padding: 9px 12px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); white-space: pre-line; }
 .publish-message.failed { background: var(--block-soft); color: var(--block); }
 .publish a.strong { font-size: 16px; font-weight: 600; }
+.publish-preview { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .publish-log { max-height: 34vh; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
 .publish label { display: grid; gap: 5px; color: var(--heading); font-weight: 600; }
 .publish textarea { width: 100%; font-weight: 400; }

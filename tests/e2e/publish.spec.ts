@@ -17,12 +17,23 @@ test("초안 하나를 Studio만으로 발행한다", async ({ desk, remote }) =
   await expect(sheet.getByLabel("커밋 메시지")).toHaveValue("post: 둘 수정");
   await expect(sheet.locator(".comparison")).toContainText("발행할 문장");
   await expect(sheet.locator(".cm-deletedChunk").first()).toContainText("draft: true");
+  const link = sheet.getByRole("link", { name: "실제 페이지 미리보기" });
+  await expect(link).toBeVisible();
+  const opened = page.waitForEvent("popup");
+  await link.click();
+  const preview = await opened;
+  await preview.waitForURL("**/blog/security/two/");
+  await expect(preview.locator("main")).toContainText("발행할 문장");
+  await expect(preview.locator("main")).not.toContainText("draft: true");
+  const previewAddress = preview.url();
+  await preview.close();
   expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations.map((violation) => violation.id)).toEqual([]);
   expect(remote!.state().pulls).toEqual([]);
 
   await sheet.getByLabel("커밋 메시지").fill("post: 둘째 글");
   await sheet.getByRole("button", { name: "발행하기" }).click();
   await expect(sheet.locator('[aria-current="step"]')).toContainText("GitHub 검사");
+  await expect(page.request.get(previewAddress)).rejects.toThrow();
   await expect(sheet.getByRole("link", { name: "#1" })).toHaveAttribute("href", "https://github.com/test/blog/pull/1");
   expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations.map((violation) => violation.id)).toEqual([]);
 

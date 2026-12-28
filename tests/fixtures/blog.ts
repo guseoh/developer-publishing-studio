@@ -75,12 +75,22 @@ for await (const line of createInterface({ input: process.stdin })) {
 export type Fixture = { root: string; content: string; data: string; file: (name: string) => string; remove: () => Promise<void> };
 
 const verify = `
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 const files = process.argv.slice(2);
 console.log("verify " + files.join(" "));
 if (!existsSync("node_modules/astro/package.json")) { console.error("no node_modules"); process.exit(1); }
 for (const file of files) if (/빌드 실패/.test(readFileSync(file, "utf8"))) { console.error("ERROR 이미지를 처리하지 못했습니다: " + file); process.exit(1); }
 if (files.some((file) => /느린 빌드/.test(readFileSync(file, "utf8")))) await new Promise((resolve) => setTimeout(resolve, 60000));
+for (const name of readdirSync("src/content/blog", { recursive: true })) {
+  if (!name.endsWith(".md") || path.basename(name).startsWith("_")) continue;
+  const source = readFileSync(path.join("src/content/blog", name), "utf8");
+  if (/^draft: true$/m.test(source)) continue;
+  if (source.includes("미리보기 빌드 누락")) continue;
+  const folder = path.join("dist/blog", name.slice(0, -3));
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, "index.html"), '<!doctype html><html lang="ko"><meta charset="utf-8"><title>검증 빌드</title><body><main><pre>' + source.replace(/&/g, "&amp;").replace(/</g, "&lt;") + '</pre></main></body></html>');
+}
 `;
 
 export async function createBlog(posts: Record<string, string | Uint8Array> = {}, deployMeta = "https://example.com/deploy-meta.json"): Promise<Fixture> {

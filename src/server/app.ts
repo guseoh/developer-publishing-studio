@@ -163,8 +163,8 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
 
   app.post<{ Body: { post: string } }>("/api/publish", { schema: body({ post: text(300) }) }, (request) => studio.workspace.publisher.prepare(request.body.post));
 
-  app.post<{ Params: { id: string }; Body: { message: string } }>("/api/publish/:id/approve", { schema: body({ message: text(2000) }) },
-    (request) => studio.workspace.publisher.approve(request.params.id, request.body.message));
+  app.post<{ Params: { id: string }; Body: { message: string; previewId: string } }>("/api/publish/:id/approve", { schema: body({ message: text(2000), previewId: text(128) }) },
+    (request) => studio.workspace.publisher.approve(request.params.id, request.body.message, request.body.previewId));
 
   app.post<{ Params: { id: string } }>("/api/publish/:id/resume", async (request) => studio.workspace.publisher.resume(request.params.id));
 

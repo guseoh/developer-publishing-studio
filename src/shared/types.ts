@@ -140,5 +140,7 @@ export type PublishRun = {
   retry?: ("prepare" | "resume")[];
   /** The post's public address. */
   url?: string;
+  /** An ephemeral local build of this exact tree, not a public deployment. */
+  preview?: { id: string; url: string; tree: string; expiresAt: number };
   notes: string[];
 };

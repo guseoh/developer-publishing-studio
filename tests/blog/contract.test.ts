@@ -20,6 +20,7 @@ import { fits, readInfo, setField } from "../../src/shared/frontmatter.ts";
 import { toTemplate } from "../../src/web/snippets.ts";
 import { until } from "../fixtures/blog.ts";
 import { createRemote } from "../fixtures/github.ts";
+import { launchPreview } from "../fixtures/preview.ts";
 
 const project = await loadProject(process.env.BLOG_DIR ?? "../guseoh.github.io");
 const temporary = await realpath(await mkdtemp(path.join(tmpdir(), "studio-blog-")));
@@ -209,7 +210,19 @@ test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
     await publisher.prepare(created.path);
     const run = await settles();
     assert.equal(run.state, "review", `${run.message}\n${run.log ?? ""}${JSON.stringify(run.issues)}`);
-    await publisher.approve(run.id, run.commitMessage);
+    const preview = run.preview!;
+    const { cookie } = await launchPreview(preview.url);
+    const article = new URL("/blog/jpa/studio-publish/", preview.url);
+    const page = await fetch(article, { headers: { cookie } });
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /발행 확인/);
+    assert.match(html, /본문입니다/);
+    assert.match(html, /<link[^>]+stylesheet/);
+    assert.equal((await fetch(article)).status, 401);
+    assert.equal(remote.state().pulls.length, 0);
+    await publisher.approve(run.id, run.commitMessage, run.preview!.id);
+    await assert.rejects(fetch(article));
     const done = await settles();
     assert.equal(done.state, "done", done.message);
     assert.deepEqual(done.notes, []);
