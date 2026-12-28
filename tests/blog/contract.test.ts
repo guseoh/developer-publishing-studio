@@ -197,7 +197,7 @@ test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
     const packages = await countPackages();
     const created = await createPost(copy, { path: "jpa/studio-publish", title: "발행 확인", category: "JPA" });
     const file = remote.blog.file(created.path);
-    const draft = (await readFile(file, "utf8")).replace(/^description:.*$/m, 'description: "발행을 확인하는 글"').replace(/^tags:.*(?:\r?\n +- .*)*$/m, "tags: [JPA]").replace(/(\n---\r?\n)[\s\S]*$/, "$1\n## 확인\n\n본문입니다.\n");
+    const draft = (await readFile(file, "utf8")).replace(/^description:.*$/m, 'description: "발행을 확인하는 글"').replace(/^tags:.*(?:\r?\n +- .*)*$/m, "tags: [EntityManager]").replace(/(\n---\r?\n)[\s\S]*$/, "$1\n## 확인\n\n본문입니다.\n");
     await writeFile(file, `${draft}\n[[없는 글]]\n`);
     await publisher.prepare(created.path);
     const stopped = await settles();
