@@ -176,6 +176,8 @@ test("모든 이미지의 이름을 바꿔도 블로그의 검사 결과가 같�
   }));
 });
 
+const countPackages = async () => (await readdir(path.join(project.root, "node_modules"))).filter((name) => !name.startsWith(".")).length;
+
 test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
   const remote = await createRemote(async (deployMeta) => {
     const { root, content: folder, data } = await copyBlog("publish");
@@ -191,7 +193,8 @@ test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
     return run && run.state !== "running" ? run : null;
   }, "발행이 멈췄습니다.", 150_000);
   try {
-    const packages = (await readdir(path.join(project.root, "node_modules"))).length;
+    // The build keeps its caches in folders that start with a dot.
+    const packages = await countPackages();
     const created = await createPost(copy, { path: "jpa/studio-publish", title: "발행 확인", category: "JPA" });
     const file = remote.blog.file(created.path);
     const draft = (await readFile(file, "utf8")).replace(/^description:.*$/m, 'description: "발행을 확인하는 글"').replace(/^tags:.*(?:\r?\n +- .*)*$/m, "tags: [JPA]").replace(/(\n---\r?\n)[\s\S]*$/, "$1\n## 확인\n\n본문입니다.\n");
@@ -213,7 +216,7 @@ test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
     assert.match(done.url ?? "", /\/blog\/jpa\/studio-publish\/$/);
     assert.doesNotMatch(await readFile(file, "utf8"), /draft/);
     assert.equal(remote.git("status", "--short"), "");
-    assert.equal((await readdir(path.join(project.root, "node_modules"))).length, packages);
+    assert.equal(await countPackages(), packages);
   } finally {
     await publisher.close();
     await remote.remove();
