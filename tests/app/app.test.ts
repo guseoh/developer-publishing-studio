@@ -35,8 +35,11 @@ const open = () => {
 
 test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, timeout: 120_000 }, async () => {
   const app = open();
+  let problem = "";
   try {
-    const browser = await until(() => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).catch(() => null), "앱 창이 열리지 않았습니다.", 40_000);
+    const browser = await until(() => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).catch((error: Error) => void (problem = error.message)), "앱 창이 열리지 않았습니다.", 40_000).catch((error: Error) => {
+      throw new Error(`${error.message} ${problem}`);
+    });
     const page = await until(() => browser.contexts()[0]?.pages().find((entry) => entry.url().startsWith("http://127.0.0.1")), "Studio 화면이 열리지 않았습니다.", 30_000);
     await page.getByLabel("폴더 경로").fill(blog.root);
     await page.getByRole("button", { name: "열기" }).click();
@@ -60,6 +63,9 @@ test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, t
     assert.equal(await app.exited, 0);
     assert.equal(await readFile(blog.file("jpa/one.md"), "utf8"), `${post("하나")}닫기 직전 문장`);
     await until(() => servers() === 0, "앱을 닫았는데 서버가 남았습니다.", 15_000);
+  } catch (error) {
+    picture("failed");
+    throw error;
   } finally {
     app.child.kill();
   }
