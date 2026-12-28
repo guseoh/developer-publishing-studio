@@ -6,7 +6,7 @@ import { Comparison, Dialog, History } from "./Dialogs.tsx";
 import { beforeClose, closeWindow } from "./app-window.ts";
 import type { Suggestions } from "./assist.ts";
 import { DocumentSession, type SaveState } from "./document-session.ts";
-import { MarkdownEditor } from "./editor.ts";
+import { type Left, MarkdownEditor } from "./editor.ts";
 import { AddImage, NewPost, NewSeries, Shortcuts } from "./Forms.tsx";
 import { setField } from "../shared/frontmatter.ts";
 import { findHeadings } from "./headings.ts";
@@ -24,6 +24,8 @@ import { Problems } from "./Problems.tsx";
 import { describeRun, PublishSheet } from "./Publish.tsx";
 import { type CommandId, findShortcut, keysOf } from "./shortcuts.ts";
 import { useStored } from "./stored.ts";
+import { neighbour, stepTab, withTab } from "./tabs.ts";
+import { Tabs } from "./Tabs.tsx";
 
 const SAVE_LABEL: Record<SaveState["kind"], string> = { saved: "저장됨", dirty: "입력 중", saving: "저장 중", conflict: "저장 멈춤", error: "저장하지 못함" };
 
@@ -51,6 +53,8 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   /** The run whose sheet is open. */
   const [shown, setShown] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
+  /** The posts with a tab, also those of another blog or a deleted file, which are not shown. */
+  const [tabs, setTabs] = useStored<string[]>("studio.tabs", []);
   const [text, setText] = useState("");
   /** The line with the cursor. */
   const [line, setLine] = useState(1);
@@ -80,7 +84,13 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const editor = useRef<MarkdownEditor | null>(null);
   const session = useRef<DocumentSession | null>(null);
   const opening = useRef(0);
+  /** The post on its way to the screen, so that a quick second Ctrl+Tab counts from there. */
+  const target = useRef<string | null>(null);
+  /** How the posts in the other tabs were left. */
+  const left = useRef(new Map<string, Left>());
   const pendingLine = useRef<number | null>(null);
+  /** Put the cursor back into the text once the post is on screen. */
+  const pendingFocus = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   /** Return to the text once the open dialog is gone. */
   const refocus = useRef(false);
@@ -108,21 +118,34 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     setSave({ kind: "saved" });
   }, []);
 
-  const openPost = useCallback(async (path: string, line?: number) => {
+  /** Whether the open post can be left. One whose text is not on disk yet stays. */
+  const settle = useCallback(async () => {
+    if (!session.current || await session.current.flush()) return true;
+    const { state } = session.current;
+    if (state.kind === "conflict" && state.disk) setDialog("conflict");
+    else setNotice(state.kind === "conflict" ? "이 글의 파일이 삭제됐습니다. 위에서 먼저 어떻게 할지 골라 주세요." : "저장하지 못한 내용이 있어 이 글에 머물렀습니다.");
+    return false;
+  }, []);
+
+  /** Resolves to true once the post is on screen. */
+  const openPost = useCallback(async (path: string, line?: number, focus = false): Promise<boolean> => {
+    const ticket = (opening.current += 1);
+    target.current = null;
     if (session.current?.path === path) {
       if (line) latest.current.goTo(line);
-      return;
+      else if (focus) editor.current?.view.focus();
+      return true;
     }
-    const ticket = (opening.current += 1);
-    // Never leave a post whose text is not on disk yet.
-    if (session.current && !(await session.current.flush())) {
-      if (session.current.state.kind === "conflict") setDialog("conflict");
-      else setNotice("저장하지 못한 내용이 있어 다른 글로 이동하지 않았습니다.");
-      return;
-    }
+    target.current = path;
     try {
       const document = await api.read(path);
-      if (ticket !== opening.current || !host.current || !sheet.current) return;
+      // Saving comes last, so that nothing typed while the file was read is lost.
+      if (ticket !== opening.current || !(await settle())) return false;
+      if (ticket !== opening.current || !host.current || !sheet.current) return false;
+      const from = session.current?.path ?? null;
+      const writing = editor.current !== null && window.document.activeElement === editor.current.view.contentDOM;
+      if (from && editor.current) left.current.set(from, editor.current.leave());
+      const before = left.current.get(path);
       closeDocument();
       setNotice("");
       const next = new DocumentSession(document, api, {
@@ -134,7 +157,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         isComposing: () => editor.current?.composing ?? false
       });
       session.current = next;
-      editor.current = new MarkdownEditor(sheet.current, host.current, document.source, {
+      editor.current = new MarkdownEditor(sheet.current, host.current, document.source, before, {
         onEdit: (value) => {
           next.edit(value);
           setText(value);
@@ -144,17 +167,23 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         suggestions: () => latest.current.suggestions()
       });
       setCurrent(path);
+      setTabs((list) => withTab(list, path, from));
       setText(document.source);
       setLine(editor.current.line);
       setShowInfo(isUnfinished(document.source));
       sheet.current.scrollTop = 0;
       pendingLine.current = line ?? null;
+      pendingFocus.current = focus || writing;
       history.replaceState(null, "", `#${encodeURIComponent(path)}`);
       localStorage.setItem("studio.last", path);
+      return true;
     } catch (error) {
       setNotice(error instanceof Error && error.message !== "conflict" ? error.message : `글을 찾을 수 없습니다: ${path}`);
+      return false;
+    } finally {
+      if (ticket === opening.current) target.current = null;
     }
-  }, [closeDocument]);
+  }, [closeDocument, setTabs, settle]);
 
   // The effects below subscribe once and read the latest state through refs.
   useEffect(() => {
@@ -248,8 +277,12 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   useLayoutEffect(() => editor.current?.hideInfo(editable && !showSource), [current, editable, showSource]);
   useLayoutEffect(() => editor.current?.hideMarks(hideMarks), [current, hideMarks]);
   useEffect(() => {
-    if (current && pendingLine.current) latest.current.goTo(pendingLine.current);
+    const before = current ? left.current.get(current) : undefined;
+    if (pendingFocus.current) editor.current?.view.focus();
+    if (pendingLine.current) latest.current.goTo(pendingLine.current);
+    else if (before) editor.current?.scrollBack(before);
     pendingLine.current = null;
+    pendingFocus.current = false;
   }, [current]);
   useEffect(() => {
     // Things that went wrong stay until they are read or replaced.
@@ -342,6 +375,31 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     const { line } = editor.current;
     setImages(pictures.map((file) => ({ file, line })));
   };
+  const openTabs = tabs.flatMap((path) => posts.find((entry) => entry.path === path) ?? []);
+  const paths = openTabs.map((entry) => entry.path);
+  const forget = (gone: string[]) => {
+    setTabs((list) => list.filter((path) => !gone.includes(path)));
+    for (const path of gone) left.current.delete(path);
+  };
+  /** Shows the start screen. */
+  const closeLast = () => {
+    opening.current += 1;
+    closeDocument();
+    history.replaceState(null, "", location.pathname);
+    localStorage.removeItem("studio.last");
+  };
+  const closeTab = async (path: string) => {
+    if (path === session.current?.path) {
+      const next = neighbour(paths, path);
+      if (next) {
+        if (!(await openPost(next, undefined, true))) return;
+      } else {
+        if (!(await settle())) return;
+        closeLast();
+      }
+    }
+    forget([path]);
+  };
   const nextImage = () => {
     setImages((queue) => queue.slice(1));
     refocus.current = true;
@@ -350,7 +408,12 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     if (id === "save") void session.current?.flush();
     else if (id === "list") setShowList(!showList);
     else if (id === "preview") setShowPreview(!showPreview);
-    else if (id === "format") {
+    else if (id === "next-tab" || id === "previous-tab") {
+      const next = stepTab(paths, target.current ?? current, id === "next-tab" ? 1 : -1);
+      if (next) void openPost(next, undefined, true);
+    } else if (id === "close-tab") {
+      if (current) void closeTab(current);
+    } else if (id === "format") {
       if (current) format();
     } else {
       try {
@@ -383,7 +446,11 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     const deleted = save.kind === "conflict" && save.disk === null;
     session.current?.resolve(choice).then(() => {
       if (choice === "disk" && deleted) {
-        closeDocument();
+        // The text was given up, so the tab goes without asking again.
+        const next = current && neighbour(paths, current);
+        closeLast();
+        if (current) forget([current]);
+        if (next) void openPost(next, undefined, true);
         loadPosts();
       }
     }, (error: Error) => setNotice(error.message));
@@ -420,99 +487,103 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         menu={[{ label: "이미지 관리", run: () => openTool("images", null) }, { label: "외부 링크 확인", run: () => openTool("links", null) }, { label: "단축키", run: () => setDialog("shortcuts") }, { label: "다른 블로그 열기", run: switchBlog }]}
         onOpen={(path) => void openPost(path)} onNew={newPost} onCollapse={() => setShowList(false)}
       />}
-      <main className="desk" data-preview={showPreview && current !== null}>
-        <section className="writing" aria-label="편집">
-          <header className="pane-head">
-            {!showList && <>
-              <button className="icon-button" aria-label="글 목록 펼치기" title={`글 목록 펼치기 (${keysOf("list")})`} onClick={() => setShowList(true)}><Icon name="sidebar" /></button>
-              <button className="icon-button" aria-label="새 글" title="새 글" onClick={newPost}><Icon name="plus" /></button>
-            </>}
-            {current && <>
-              <div className="pane-title" data-scrolled={scrolled}>
-                <h1>{post?.title ?? current}</h1>
-                <span className="pane-path">{current}</span>
-                {post?.draft && <span className="tag-draft">초안</span>}
+      <main className="main">
+        {openTabs.length > 0 && <Tabs posts={openTabs} current={current} onOpen={(path) => void openPost(path, undefined, true)} onClose={(path) => void closeTab(path)} />}
+        <div className="desk" data-preview={showPreview && current !== null}>
+          <section className="writing" aria-label="편집">
+            <header className="pane-head">
+              {!showList && <>
+                <button className="icon-button" aria-label="글 목록 펼치기" title={`글 목록 펼치기 (${keysOf("list")})`} onClick={() => setShowList(true)}><Icon name="sidebar" /></button>
+                <button className="icon-button" aria-label="새 글" title="새 글" onClick={newPost}><Icon name="plus" /></button>
+              </>}
+              {current && <>
+                <div className="pane-title" data-scrolled={scrolled}>
+                  <h1>{post?.title ?? current}</h1>
+                  <span className="pane-path">{current}</span>
+                  {post?.draft && <span className="tag-draft">초안</span>}
+                </div>
+                <div className="pane-actions">
+                  <button className="icon-button" aria-label="이미지 넣기" title="이미지 넣기" onClick={() => picker.current?.click()}><Icon name="image" /></button>
+                  <Menu label="더 보기" items={[
+                    { label: "포맷", keys: keysOf("format"), run: format },
+                    { label: "저장 기록", run: () => setDialog({ history: "saves" }) },
+                    { label: "커밋 기록", run: () => setDialog({ history: "commits" }) },
+                    { label: "이미지 관리", run: () => openTool("images", current) },
+                    { label: "외부 링크 확인", run: () => openTool("links", current) },
+                    { label: hideMarks ? "Markdown 기호 모두 보기" : "Markdown 기호 숨기기", run: () => setHideMarks(!hideMarks) },
+                    { label: showMinimap ? "미니맵 숨기기" : "미니맵 보기", run: () => setShowMinimap(!showMinimap) },
+                    { label: showSource ? "글 정보 원문 숨기기" : "글 정보 원문 보기", run: () => setShowSource(!showSource) },
+                    ...(openTabs.length > 1 ? [{ label: "다른 탭 모두 닫기", run: () => forget(paths.filter((path) => path !== current)) }] : []),
+                    { label: "단축키", run: () => setDialog("shortcuts") }
+                  ]} />
+                  <button className="icon-button" aria-label="미리보기" aria-pressed={showPreview} title={`미리보기 접고 펼치기 (${keysOf("preview")})`} onClick={() => setShowPreview(!showPreview)}><Icon name="split" /></button>
+                  <button className="primary" onClick={() => void publish(current)}>발행</button>
+                </div>
+              </>}
+              <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(event) => {
+                addFiles([...(event.target.files ?? [])]);
+                event.target.value = "";
+              }} />
+            </header>
+            {!online && <div className="banner" role="alert"><p>Studio와 연결이 끊겼습니다. 쓰던 내용은 화면에 남아 있습니다. 계속 끊겨 있으면 내용을 복사해 두고 Studio를 다시 열어 주세요.</p></div>}
+            {save.kind === "conflict" && (
+              <div className="banner" role="alert">
+                <p>{save.disk ? "다른 프로그램이 이 글을 바꿨습니다. 어느 내용을 쓸지 고를 때까지 저장을 멈춥니다." : "이 글의 파일이 삭제됐습니다. 편집하던 내용은 화면에 남아 있습니다."}</p>
+                {save.disk
+                  ? <button onClick={() => setDialog("conflict")}>비교하고 고르기</button>
+                  : <><button onClick={() => resolve("mine")}>파일 다시 만들기</button><button onClick={() => resolve("disk")}>글 닫기</button></>}
               </div>
-              <div className="pane-actions">
-                <button className="icon-button" aria-label="이미지 넣기" title="이미지 넣기" onClick={() => picker.current?.click()}><Icon name="image" /></button>
-                <Menu label="더 보기" items={[
-                  { label: "포맷", keys: keysOf("format"), run: format },
-                  { label: "저장 기록", run: () => setDialog({ history: "saves" }) },
-                  { label: "커밋 기록", run: () => setDialog({ history: "commits" }) },
-                  { label: "이미지 관리", run: () => openTool("images", current) },
-                  { label: "외부 링크 확인", run: () => openTool("links", current) },
-                  { label: hideMarks ? "Markdown 기호 모두 보기" : "Markdown 기호 숨기기", run: () => setHideMarks(!hideMarks) },
-                  { label: showMinimap ? "미니맵 숨기기" : "미니맵 보기", run: () => setShowMinimap(!showMinimap) },
-                  { label: showSource ? "글 정보 원문 숨기기" : "글 정보 원문 보기", run: () => setShowSource(!showSource) },
-                  { label: "단축키", run: () => setDialog("shortcuts") }
-                ]} />
-                <button className="icon-button" aria-label="미리보기" aria-pressed={showPreview} title={`미리보기 접고 펼치기 (${keysOf("preview")})`} onClick={() => setShowPreview(!showPreview)}><Icon name="split" /></button>
-                <button className="primary" onClick={() => void publish(current)}>발행</button>
+            )}
+            {save.kind === "error" && <div className="banner" role="alert"><p>{save.message} 내용은 화면에 남아 있으며 계속 다시 시도합니다.</p><button onClick={() => void session.current?.flush()}>지금 저장</button></div>}
+            <div className="sheet-area" data-minimap={showMinimap} hidden={!current}>
+              <div className="sheet" ref={sheet} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 64)}>
+                <div className="page">
+                  {current && <InfoForm
+                    key={current} text={text} library={library} posts={posts} issues={infoIssues}
+                    open={showInfo} onToggle={() => setShowInfo(!showInfo)}
+                    images={imageTargets(library.images, current).filter((image) => image.near).map((image) => image.name)}
+                    onChange={changeInfo} onNewSeries={() => setDialog("new-series")} onWrite={() => editor.current?.view.focus()}
+                  />}
+                  <div className="editor" ref={host} />
+                </div>
               </div>
-            </>}
-            <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(event) => {
-              addFiles([...(event.target.files ?? [])]);
-              event.target.value = "";
-            }} />
-          </header>
-          {!online && <div className="banner" role="alert"><p>Studio와 연결이 끊겼습니다. 쓰던 내용은 화면에 남아 있습니다. 계속 끊겨 있으면 내용을 복사해 두고 Studio를 다시 열어 주세요.</p></div>}
-          {save.kind === "conflict" && (
-            <div className="banner" role="alert">
-              <p>{save.disk ? "다른 프로그램이 이 글을 바꿨습니다. 어느 내용을 쓸지 고를 때까지 저장을 멈춥니다." : "이 글의 파일이 삭제됐습니다. 편집하던 내용은 화면에 남아 있습니다."}</p>
-              {save.disk
-                ? <button onClick={() => setDialog("conflict")}>비교하고 고르기</button>
-                : <><button onClick={() => resolve("mine")}>파일 다시 만들기</button><button onClick={() => resolve("disk")}>글 닫기</button></>}
+              {current && showMinimap && <MinimapView key={current} editor={editor} />}
             </div>
-          )}
-          {save.kind === "error" && <div className="banner" role="alert"><p>{save.message} 내용은 화면에 남아 있으며 계속 다시 시도합니다.</p><button onClick={() => void session.current?.flush()}>지금 저장</button></div>}
-          <div className="sheet-area" data-minimap={showMinimap} hidden={!current}>
-            <div className="sheet" ref={sheet} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 64)}>
-              <div className="page">
-                {current && <InfoForm
-                  key={current} text={text} library={library} posts={posts} issues={infoIssues}
-                  open={showInfo} onToggle={() => setShowInfo(!showInfo)}
-                  images={imageTargets(library.images, current).filter((image) => image.near).map((image) => image.name)}
-                  onChange={changeInfo} onNewSeries={() => setDialog("new-series")} onWrite={() => editor.current?.view.focus()}
-                />}
-                <div className="editor" ref={host} />
-              </div>
+            {!current && <div className="start">
+              <h2>무엇을 쓸까요?</h2>
+              <p>목록에서 글을 고르거나 새로 시작하세요.</p>
+              <button className="primary" onClick={newPost}>새 글 쓰기</button>
+            </div>}
+            {showProblems && current && <Problems check={check} posts={posts} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
+            <div className="notices">
+              {runs.map((run) => (
+                <button key={run.id} className="run" data-state={run.state} title={run.title} onClick={() => setShown(run.id)}>
+                  <span>{describeRun(run)}</span><span className="run-title">{run.title}</span>
+                </button>
+              ))}
+              <p className="notice" role="status">{notice}</p>
             </div>
-            {current && showMinimap && <MinimapView key={current} editor={editor} />}
-          </div>
-          {!current && <div className="start">
-            <h2>무엇을 쓸까요?</h2>
-            <p>목록에서 글을 고르거나 새로 시작하세요.</p>
-            <button className="primary" onClick={newPost}>새 글 쓰기</button>
-          </div>}
-          {showProblems && current && <Problems check={check} posts={posts} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
-          <div className="notices">
-            {runs.map((run) => (
-              <button key={run.id} className="run" data-state={run.state} title={run.title} onClick={() => setShown(run.id)}>
-                <span>{describeRun(run)}</span><span className="run-title">{run.title}</span>
+            {current && <footer className="status">
+              <span className="status-save" data-state={save.kind}>{SAVE_LABEL[save.kind]}</span>
+              <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
+                <Icon name={mine.length || check.state === "failed" ? "alert" : "check"} />{check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
               </button>
-            ))}
-            <p className="notice" role="status">{notice}</p>
-          </div>
-          {current && <footer className="status">
-            <span className="status-save" data-state={save.kind}>{SAVE_LABEL[save.kind]}</span>
-            <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
-              <Icon name={mine.length || check.state === "failed" ? "alert" : "check"} />{check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
-            </button>
-            <LineCommit key={current} post={current} text={text} line={line} version={runs.filter((entry) => entry.state === "done").length} onOpen={(first) => setDialog({ history: "commits", first })} />
-            <span className="status-letters">{letters.toLocaleString("ko")}자</span>
-          </footer>}
-        </section>
-        {showPreview && current && <>
-          <div
-            className="seam" role="separator" aria-orientation="vertical" aria-label="편집과 미리보기 폭"
-            aria-valuenow={share} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
-            onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={drag} onKeyDown={nudge}
-          />
-          <PreviewPane
-            post={current} text={text} online={online} headings={headings} sheet={sheet} topLine={() => editor.current?.topLine ?? 1}
-            onHeading={(heading) => goTo(heading.line)} onLink={follow}
-          />
-        </>}
+              <LineCommit key={current} post={current} text={text} line={line} version={runs.filter((entry) => entry.state === "done").length} onOpen={(first) => setDialog({ history: "commits", first })} />
+              <span className="status-letters">{letters.toLocaleString("ko")}자</span>
+            </footer>}
+          </section>
+          {showPreview && current && <>
+            <div
+              className="seam" role="separator" aria-orientation="vertical" aria-label="편집과 미리보기 폭"
+              aria-valuenow={share} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
+              onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={drag} onKeyDown={nudge}
+            />
+            <PreviewPane
+              post={current} text={text} online={online} headings={headings} sheet={sheet} topLine={() => editor.current?.topLine ?? 1}
+              onHeading={(heading) => goTo(heading.line)} onLink={follow}
+            />
+          </>}
+        </div>
       </main>
 
       {shownRun && <PublishSheet

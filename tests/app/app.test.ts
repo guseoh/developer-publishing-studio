@@ -23,7 +23,7 @@ let blog: Fixture;
 let exe: string;
 before(async () => {
   if (skip) return;
-  blog = await createBlog({ "jpa/one.md": post("하나") });
+  blog = await createBlog({ "jpa/one.md": post("하나"), "jpa/two.md": post("둘") });
   exe = await buildApp(path.join(blog.data, "app 앱"));
 });
 after(() => blog?.remove());
@@ -54,6 +54,23 @@ test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, t
     const again = open();
     assert.equal(await again.exited, 0);
     assert.equal(servers(), 2);
+
+    // Real keys, which the window could keep to itself.
+    const keys = (value: string) => powershell("Add-Type -AssemblyName System.Windows.Forms; if (-not (New-Object -ComObject WScript.Shell).AppActivate([int]$env:APP)) { throw 'no window' }; Start-Sleep -Milliseconds 300; [Windows.Forms.SendKeys]::SendWait($env:KEYS)", { APP: String(app.child.pid), KEYS: value });
+    await page.getByRole("button", { name: "둘" }).click();
+    const tab = () => page.locator(".tab-open[aria-current=page]").textContent();
+    await until(async () => (await tab()) === "둘", "탭이 열리지 않았습니다.");
+    await page.getByRole("textbox", { name: "Markdown 원문" }).click();
+    keys("^{TAB}");
+    await until(async () => (await tab()) === "하나", "Ctrl+Tab이 탭을 옮기지 않았습니다.");
+    keys("^+{TAB}");
+    await until(async () => (await tab()) === "둘", "Ctrl+Shift+Tab이 탭을 옮기지 않았습니다.");
+    picture("tabs");
+    keys("^w");
+    await until(async () => (await tab()) === "하나", "Ctrl+W가 탭을 닫지 않았습니다.");
+    assert.equal(await page.locator(".tab").count(), 1);
+    keys("%1");
+    await until(async () => !(await page.locator(".posts").isVisible()), "Alt+1이 글 목록을 접지 않았습니다.");
 
     await page.getByRole("textbox", { name: "Markdown 원문" }).click();
     await page.keyboard.press("Control+End");

@@ -114,8 +114,23 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 .menu-list button { justify-content: space-between; gap: 20px; padding: 7px 10px; font-weight: 400; color: var(--ink); white-space: nowrap; }
 .menu-list button:is(:hover, :focus-visible) { background: var(--surface-2); color: var(--heading); outline: none; }
 
+/* Open posts. The strip goes on from the title bar, and the open tab belongs to the page below. */
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tabs { flex: none; height: 36px; background: var(--chrome); box-shadow: inset 0 -1px var(--border); }
+.tabs ul { display: flex; height: 100%; overflow-x: auto; scrollbar-width: none; }
+.tab { display: flex; flex: 0 1 auto; align-items: center; min-width: 110px; max-width: 230px; padding-right: 6px; border-right: 1px solid var(--border); color: var(--muted); }
+.tab[data-current="true"] { background: var(--bg); color: var(--heading); }
+.tab:hover { color: var(--heading); }
+.tab-open { flex: 1; justify-content: start; min-width: 0; height: 100%; padding: 0 6px 0 14px; border: 0; border-radius: 0; font-size: 13px; }
+.tab-open:hover:not(:disabled) { background: none; }
+.tab-open > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab :focus-visible { outline-offset: -2px; }
+.tab-close { flex: none; width: 22px; height: 22px; padding: 0; border-radius: 5px; opacity: 0; }
+.tab-close .icon { width: 13px; height: 13px; }
+.tab:is(:hover, :focus-within, [data-current="true"]) .tab-close { opacity: 1; }
+
 /* Writing and preview */
-.desk { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.desk { flex: 1; display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
 .desk[data-preview="true"] { grid-template-columns: var(--split) minmax(0, 1fr); position: relative; }
 .writing, .preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .writing { container: writing / inline-size; }

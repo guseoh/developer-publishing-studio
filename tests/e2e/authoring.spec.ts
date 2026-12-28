@@ -232,7 +232,7 @@ test("Ctrl+X를 잘라내기로 되돌릴 수 있다", async ({ desk: { page, op
   await more(page, "단축키");
   expect(await violations(page)).toEqual([]);
   await page.getByLabel("Ctrl+X를 잘라내기 대신 인용에 쓰기").uncheck();
-  await page.getByRole("button", { name: "닫기" }).click();
+  await page.getByRole("button", { name: "닫기", exact: true }).click();
   await editor(page).click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type("지울 말");

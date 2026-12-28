@@ -1,5 +1,5 @@
 export type CommandId =
-  | "save" | "format" | "preview" | "list"
+  | "save" | "format" | "preview" | "list" | "next-tab" | "previous-tab" | "close-tab"
   | "bold" | "italic" | "inline" | "quote" | "unquote" | "codeblock" | "details"
   | "up" | "down";
 
@@ -21,6 +21,9 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "format", label: "포맷", code: "KeyL", alt: true, editor: false },
   { id: "list", label: "글 목록 접고 펼치기", code: "Digit1", ctrl: false, alt: true, editor: false },
   { id: "preview", label: "미리보기 접고 펼치기", code: "Digit2", ctrl: false, alt: true, editor: false },
+  { id: "next-tab", label: "다음 탭", code: "Tab", editor: false },
+  { id: "previous-tab", label: "이전 탭", code: "Tab", shift: true, editor: false },
+  { id: "close-tab", label: "탭 닫기", code: "KeyW", editor: false },
   { id: "bold", label: "굵게", code: "KeyB", editor: true },
   { id: "italic", label: "기울임", code: "KeyI", editor: true },
   { id: "inline", label: "인라인 코드", code: "KeyE", editor: true },
