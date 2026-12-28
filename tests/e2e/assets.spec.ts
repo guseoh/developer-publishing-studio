@@ -79,7 +79,7 @@ test("외부 링크를 확인하고 예외로 두고 그 줄로 간다", async (
   await row.getByRole("button", { name: "예외 해제" }).click();
   await expect(row).toContainText("확인 필요");
 
-  await row.getByRole("button", { name: "12줄" }).click();
+  await row.getByRole("button", { name: "4줄" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.locator(".cm-activeLine").first()).toContainText("docs.invalid");
 });

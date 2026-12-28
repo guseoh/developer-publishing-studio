@@ -33,7 +33,7 @@ export function LineCommit({ post, text, line, version, onOpen }: Props) {
   if (!commit) return <span className="line-commit">아직 커밋하지 않은 줄</span>;
   if (commit.cut) return <button className="line-commit" title="이 컴퓨터에는 최근 커밋만 있어 언제 바꿨는지 알 수 없습니다. 누르면 전체 기록을 받는 방법이 나옵니다." onClick={() => onOpen(commit.id)}>받지 않은 옛 커밋</button>;
   return (
-    <button className="line-commit" title={`${line}번째 줄을 마지막으로 바꾼 커밋\n${commit.subject}\n${commit.author}, ${full.format(new Date(commit.date))}`} onClick={() => onOpen(commit.id)}>
+    <button className="line-commit" title={`이 줄을 마지막으로 바꾼 커밋\n${commit.subject}\n${commit.author}, ${full.format(new Date(commit.date))}`} onClick={() => onOpen(commit.id)}>
       <span>{ago(commit.date)}</span><span className="line-commit-subject">{commit.subject}</span>
     </button>
   );

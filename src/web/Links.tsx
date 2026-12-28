@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { lineLabel } from "../shared/lines.ts";
 import type { ExternalLink, PostSummary } from "../shared/types.ts";
 import { api } from "./api.ts";
 import { Dialog } from "./Dialogs.tsx";
@@ -88,7 +89,7 @@ export function LinksDialog({ posts, post, onOpen, onClose }: Props) {
                 <a href={link.url} target="_blank" rel="noreferrer">{readable(link.url)}</a>
                 <p className="asset-uses">
                   {(link.exception ?? (state === "ok" ? "" : link.result?.message)) && <span>{link.exception ?? link.result?.message}</span>}
-                  {places(link.uses).map((use) => <button key={use.post} onClick={() => onOpen(use.post, use.line)}>{mine ? `${use.line}줄` : title(use.post)}</button>)}
+                  {places(link.uses).map((use) => <button key={use.post} onClick={() => onOpen(use.post, use.line)}>{mine ? lineLabel(use.line, posts.find((entry) => entry.path === use.post)?.infoLines) : title(use.post)}</button>)}
                 </p>
                 {open && <form className="asset-reason" onSubmit={(event) => {
                   event.preventDefault();

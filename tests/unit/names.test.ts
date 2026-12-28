@@ -5,7 +5,7 @@ import { imageTargets, linkTargets, suggestImageName, toFileName, toSlug } from 
 import { findShortcut, SHORTCUTS } from "../../src/web/shortcuts.ts";
 
 const heading = (line: number, text: string) => ({ line, text, depth: 2, id: "" });
-const entry = (path: string, title: string): PostSummary => ({ path, title, category: "", date: "", draft: false, tags: [] });
+const entry = (path: string, title: string): PostSummary => ({ path, title, category: "", date: "", draft: false, tags: [], infoLines: 0 });
 
 test("이미지 이름은 글 이름과 가까운 제목으로 만들고 겹치면 번호를 붙인다", () => {
   const headings = [heading(3, "1. 1차 캐시란?"), heading(9, "`flush()` 시점")];
@@ -39,5 +39,9 @@ test("단축키는 입력된 글자가 아니라 키의 위치로 찾고 서로 
   assert.equal(press("KeyE", { altKey: true }), "codeblock");
   assert.equal(press("KeyE", { ctrlKey: false }), undefined);
   assert.equal(press("KeyC"), undefined);
-  for (const entry of SHORTCUTS) assert.equal(press(entry.code, { altKey: Boolean(entry.alt), shiftKey: Boolean(entry.shift) }), entry.id);
+  assert.equal(press("Digit1", { ctrlKey: false, altKey: true }), "list");
+  assert.equal(press("Digit2", { ctrlKey: false, altKey: true }), "preview");
+  // AltGr reports Ctrl and Alt together.
+  assert.equal(press("Digit1", { altKey: true }), undefined);
+  for (const entry of SHORTCUTS) assert.equal(press(entry.code, { ctrlKey: entry.ctrl ?? true, altKey: Boolean(entry.alt), shiftKey: Boolean(entry.shift) }), entry.id);
 });

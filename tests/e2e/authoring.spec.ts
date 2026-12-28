@@ -209,9 +209,9 @@ test("단축키는 한글 입력 상태에서도 VS Code와 같이 동작한다"
   await page.keyboard.press("Control+z");
   await expect(last).toHaveText("단어");
 
-  await page.keyboard.press("Control+q");
+  await page.keyboard.press("Alt+2");
   await expect(page.getByRole("region", { name: "미리보기" })).toBeHidden();
-  await page.keyboard.press("Control+Shift+a");
+  await page.keyboard.press("Alt+1");
   await expect(page.getByRole("navigation", { name: "글 목록" })).toBeHidden();
   await page.keyboard.press("Control+Alt+l");
   await expect(page.getByRole("status")).toHaveText("이미 포맷이 맞습니다.");

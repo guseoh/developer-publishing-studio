@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
+import { infoLines } from "../shared/lines.ts";
 import type { PostDocument, PostSummary } from "../shared/types.ts";
 import { StudioError } from "./errors.ts";
 import { writeAtomic } from "./files.ts";
@@ -127,8 +128,9 @@ export function isPostName(name: string): boolean {
 }
 
 export function readSummary(source: string, file: string): Omit<PostSummary, "path"> {
-  const fallback = { title: path.posix.basename(file, ".md"), category: "", date: "", draft: false, tags: [] };
-  const yaml = toEditorText(source).match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
+  const editorText = toEditorText(source);
+  const fallback = { title: path.posix.basename(file, ".md"), category: "", date: "", draft: false, tags: [], infoLines: infoLines(editorText) };
+  const yaml = editorText.match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
   if (!yaml) return fallback;
   let data: Record<string, unknown> = {};
   try {
@@ -143,6 +145,7 @@ export function readSummary(source: string, file: string): Omit<PostSummary, "pa
     category: text(data.category),
     date: text(data.date),
     draft: data.draft === true || data.draft === "true",
+    infoLines: fallback.infoLines,
     tags: Array.isArray(data.tags) ? data.tags.map(text).filter(Boolean) : [],
     ...(text(data.series) ? { series: text(data.series) } : {}),
     ...(typeof data.chapter === "number" ? { chapter: data.chapter } : {})

@@ -17,6 +17,8 @@ export type PostSummary = {
   tags: string[];
   series?: string;
   chapter?: number;
+  /** Lines of front matter before the text. */
+  infoLines: number;
 };
 
 export type Snippet = { name: string; prefix: string; body: string; description: string };

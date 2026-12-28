@@ -66,7 +66,7 @@ test("문제를 누르면 그 줄로 가고, 고치면 사라진다", async ({ d
   await page.getByRole("button", { name: "문제 1" }).click();
   const problem = page.getByRole("region", { name: "문제 목록" }).getByRole("button", { name: /연결할 수 없는 링크/ });
   await expect(problem).toContainText("발행 막힘");
-  await expect(problem).toContainText("13줄");
+  await expect(problem).toContainText("5줄");
   expect(await violations(page)).toEqual([]);
   await page.keyboard.press("Control+Home");
   await problem.click();
@@ -301,4 +301,46 @@ test("앱 창을 닫으면 먼저 저장하고, 저장하지 못하면 묻는다
   expect((await sent()).at(-1)).toBe("stay");
   await dialog.getByRole("button", { name: "닫기" }).click();
   expect((await sent()).at(-1)).toBe("close");
+});
+
+test("줄 번호는 본문부터 세고, 미니맵으로 글의 다른 곳에 간다", async ({ desk: { page, blog, open } }) => {
+  await writeFile(blog.file("jpa/one.md"), post("하나", Array.from({ length: 300 }, (_, index) => `문단 ${index + 1}`).join("\n\n")));
+  await open("하나");
+  const numbers = page.locator(".sheet .cm-lineNumbers .cm-gutterElement:visible");
+  await expect(numbers.filter({ hasText: /^\d+$/ }).first()).toHaveText("1");
+  await more(page, "글 정보 원문 보기");
+  await expect(page.locator(".sheet .cm-line").first()).toHaveText("---");
+  await more(page, "글 정보 원문 숨기기");
+
+  const map = page.locator(".minimap");
+  const sheet = page.locator(".sheet");
+  const box = (await map.boundingBox())!;
+  const top = () => sheet.evaluate((element) => element.scrollTop);
+  await page.mouse.move(box.x + 50, box.y + box.height - 40);
+  await page.mouse.down();
+  await expect.poll(top).toBeGreaterThan(3000);
+  const jumped = await top();
+  await page.mouse.move(box.x + 50, box.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(top).toBeLessThan(jumped - 2000);
+  const before = await top();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(top).toBeGreaterThan(before + 200);
+
+  await more(page, "미니맵 숨기기");
+  await expect(map).toHaveCount(0);
+  await more(page, "미니맵 보기");
+  await expect(map).toBeVisible();
+  // Too narrow for both: the text wins.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await expect(map).toBeHidden();
+});
+
+test("어두운 화면은 검은 바탕에 흰 글씨이고 읽기 쉽다", async ({ desk: { page, open } }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await open("하나");
+  const colors = (selector: string) => page.locator(selector).first().evaluate((element) => getComputedStyle(element).color);
+  await expect.poll(() => colors(".sheet .cm-line >> text=본문입니다")).toBe("rgb(232, 232, 232)");
+  await expect.poll(() => colors(".stage article p")).toBe("rgb(232, 232, 232)");
+  expect(await violations(page)).toEqual([]);
 });
