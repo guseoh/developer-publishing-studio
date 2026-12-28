@@ -47,33 +47,29 @@ const answer = (value, code) => { console.log(JSON.stringify(value)); process.ex
 if (!/^[a-z0-9-]+(\\/[a-z0-9-]+)+$/.test(target)) answer({ error: "경로가 올바르지 않습니다: " + target }, 1);
 if (existsSync(file)) answer({ error: "이미 있는 파일입니다: " + file }, 1);
 mkdirSync(path.dirname(file), { recursive: true });
-writeFileSync(file, "---\\ntitle: " + JSON.stringify(title) + '\\ndescription: "설명"\\ndate: 2026-12-01\\ncategory: ' + JSON.stringify(category) + "\\ntags:\\n  - JPA\\ndraft: true\\n---\\n\\n## 배경\\n");
+writeFileSync(file, "---\\ntitle: " + JSON.stringify(title) + '\\ndescription: ""\\ndate: 2026-12-01\\ncategory: ' + JSON.stringify(category) + "\\ntags: []\\ndraft: true\\n---\\n");
 answer({ path: target + ".md", category }, 0);
 `;
 
-// Behaves like `astro dev`: records itself in .astro/dev.json and reloads pages on change.
-const astro = `
-import { createServer } from "node:http";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
-const content = path.resolve("src/content/blog");
-for (const name of readdirSync(content, { recursive: true })) {
-  if (!name.endsWith(".md") || !readFileSync(path.join(content, name), "utf8").includes('description: ""')) continue;
-  console.error("[InvalidContentEntryDataError] blog → " + name + " data does not match collection schema.\\n\\n  description: Too small\\n\\n  Hint:\\n    See the docs.\\n  Location:\\n    " + path.join(content, name) + ":0:0\\n  Stack trace:\\n    at x");
-  process.exit(1);
+// Answers like the blog's scripts/studio-render.mjs, with only a little Markdown.
+const render = `
+import { createInterface } from "node:readline";
+const inline = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+  .replace(/!\\[(.*?)\\]\\((.*?)\\)/g, '<img alt="$1" src="$2">').replace(/(?<!!)\\[([^\\[]*?)\\]\\((.*?)\\)/g, '<a href="$2">$1</a>');
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, source } = JSON.parse(line);
+  if (source.includes("렌더러 종료")) { console.error("plugin crashed"); process.exit(1); }
+  if (source.includes("해석 불가")) { console.log(JSON.stringify({ id, error: "잘못된 문법입니다." })); continue; }
+  const lines = source.split("\\n"), end = lines[0] === "---" ? lines.indexOf("---", 1) : -1, html = [];
+  for (let i = end + 1; i < lines.length; i += 1) {
+    if (!lines[i].trim()) continue;
+    const start = i;
+    while (lines[i + 1]?.trim() && !lines[i].startsWith("#")) i += 1;
+    const text = lines.slice(start, i + 1).join("\\n"), heading = text.match(/^(#+) (.*)$/);
+    html.push("<!--line:" + (start + 1) + "-->", heading ? "<h" + heading[1].length + ">" + inline(heading[2]) + "</h" + heading[1].length + ">" : text.startsWith("+++") ? "<details><summary>상자</summary><p>" + inline(text.slice(3)) + "</p></details>" : "<p>" + inline(text) + "</p>");
+  }
+  console.log(JSON.stringify({ id, html: html.join("\\n") }));
 }
-const server = createServer((request, response) => {
-  const url = new URL(request.url, "http://localhost");
-  let source = "";
-  try { source = readFileSync("src/content/blog" + decodeURI(url.pathname).replace(/^\\/blog/, "").replace(/\\/$/, "") + ".md", "utf8"); } catch {}
-  if (url.searchParams.has("raw")) return response.end(source);
-  response.setHeader("content-type", "text/html; charset=utf-8");
-  response.end('<!doctype html><title>preview</title><main></main><script>const load=()=>fetch("?raw").then(r=>r.text()).then(t=>{document.querySelector("main").textContent=t});load();setInterval(load,150)</script>');
-});
-server.listen(0, "127.0.0.1", () => {
-  mkdirSync(".astro", { recursive: true });
-  writeFileSync(".astro/dev.json", JSON.stringify({ pid: process.pid, url: "http://127.0.0.1:" + server.address().port, startedAt: new Date().toISOString() }));
-});
 `;
 
 export type Fixture = { root: string; content: string; data: string; file: (name: string) => string; remove: () => Promise<void> };
@@ -97,13 +93,14 @@ export async function createBlog(posts: Record<string, string | Uint8Array> = {}
       contentDir: "src/content/blog",
       snippets: "snippets.json", schema: ".astro/blog.schema.json", series: "src/data/series.json", tags: "src/data/tags.json",
       publishable: ["src/content/blog/", "src/data/series.json", "src/data/tags.json"], deployMeta,
-      commands: { check: ["node", "check.mjs"], verify: ["node", "verify.mjs"], format: ["node", "format.mjs"], newPost: ["node", "new.mjs"] }
+      commands: { check: ["node", "check.mjs"], verify: ["node", "verify.mjs"], format: ["node", "format.mjs"], newPost: ["node", "new.mjs"], render: ["node", "render.mjs"] }
     }),
     "check.mjs": check,
     "verify.mjs": verify,
     ".gitignore": "node_modules\n.astro\n",
     "format.mjs": `let s="";for await(const c of process.stdin)s+=c;process.stdout.write(s.replace(/\\n{3,}/g,"\\n\\n"));`,
     "new.mjs": newPost,
+    "render.mjs": render,
     "snippets.json": `{
   // VS Code allows comments here
   "Callout": { "prefix": "callout", "body": ["> [!\${1|NOTE,TIP,WARNING|}] \${2:제목}", "> \${0}"], "description": "콜아웃 상자" },
@@ -112,8 +109,7 @@ export async function createBlog(posts: Record<string, string | Uint8Array> = {}
     ".astro/blog.schema.json": JSON.stringify(schema),
     "src/data/series.json": `[\n  {\n    "id": "jpa-basics",\n    "title": "JPA 기초",\n    "description": "설명",\n    "order": 10,\n    "status": "ongoing",\n    "featured": true\n  }\n]\n`,
     "src/data/tags.json": JSON.stringify([{ slug: "spring", name: "Spring", aliases: ["스프링"] }]),
-    "node_modules/astro/package.json": JSON.stringify({ name: "astro", type: "module", bin: { astro: "./bin.mjs" } }),
-    "node_modules/astro/bin.mjs": astro,
+    "node_modules/astro/package.json": JSON.stringify({ name: "astro" }),
     "src/content/blog/_template.md": post("틀"),
     ...Object.fromEntries(Object.entries(posts).map(([name, value]) => [`src/content/blog/${name}`, value]))
   };

@@ -7,12 +7,11 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { snippet } from "@codemirror/autocomplete";
 import { EditorState, type Transaction } from "@codemirror/state";
-import type { PreviewStatus } from "../../src/shared/types.ts";
 import { parseCheckOutput } from "../../src/server/checks.ts";
 import { PostStore } from "../../src/server/posts.ts";
 import { Images } from "../../src/server/images.ts";
 import { GitHub } from "../../src/server/github.ts";
-import { Preview } from "../../src/server/preview.ts";
+import { Renderer } from "../../src/server/renderer.ts";
 import { loadProject, runCommand } from "../../src/server/project.ts";
 import { Publisher } from "../../src/server/publish.ts";
 import { createPost, readLibrary } from "../../src/server/library.ts";
@@ -111,26 +110,27 @@ test("글 정보의 어떤 항목을 고쳐도 다른 줄은 그대로다", asyn
   }
 });
 
-test("실제 개발 서버에서 글이 열린다", async () => {
-  const states: PreviewStatus[] = [];
-  const preview = new Preview(project, (status) => states.push(status));
+test("모든 글을 블로그의 플러그인으로 그리고, 글 정보 항목을 읽는다", { skip: project.render ? false : "블로그에 render 명령이 없습니다." }, async () => {
+  const renderer = new Renderer(project);
   try {
-    await preview.ensure();
-    const { state, url, message } = await until(() => states.findLast((entry) => entry.state !== "starting"));
-    assert.equal(state, "running", message);
-    const { urls } = parseCheckOutput((await runCommand(project, "check")).stdout, project.contentPrefix);
-    const post = list.find((entry) => !entry.draft);
-    assert.ok(post);
-    const response = await fetch(`${url}${urls[post.path]}`);
-    assert.equal(response.status, 200);
-    assert.ok((await response.text()).includes("<article"));
-    // The dev server has written the schema by now, and the form depends on it.
-    const { fields } = await readLibrary(project);
+    for (const { path: post } of list) {
+      const source = await readFile(path.join(project.contentDir, post), "utf8");
+      const html = await renderer.render(post, source);
+      const lines = source.split("\n");
+      const marks = [...html.matchAll(/<!--line:(\d+)-->\n<h2/g)].map((match) => lines[Number(match[1]) - 1]);
+      assert.deepEqual(marks.filter((line) => !/^ {0,3}##? /.test(line ?? "")), [], post);
+      assert.doesNotMatch(html, /__ASTRO_IMAGE_/, post);
+    }
+    // The command also has Astro write the schema that the form depends on.
+    const { fields } = await until(async () => {
+      const library = await readLibrary(project);
+      return library.fields.length ? library : null;
+    }, "글 정보 항목이 준비되지 않았습니다.", 30_000);
     for (const name of ["title:text", "description:text", "date:date", "category:text", "tags:list", "series:text", "chapter:number", "testedWith:map", "draft:boolean"]) {
       assert.ok(fields.some((field) => `${field.name}:${field.kind}` === name), name);
     }
   } finally {
-    preview.close();
+    renderer.close();
   }
 });
 
@@ -176,6 +176,8 @@ test("모든 이미지의 이름을 바꿔도 블로그의 검사 결과가 같�
   }));
 });
 
+const countPackages = async () => (await readdir(path.join(project.root, "node_modules"))).filter((name) => !name.startsWith(".")).length;
+
 test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
   const remote = await createRemote(async (deployMeta) => {
     const { root, content: folder, data } = await copyBlog("publish");
@@ -191,10 +193,11 @@ test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
     return run && run.state !== "running" ? run : null;
   }, "발행이 멈췄습니다.", 150_000);
   try {
-    const packages = (await readdir(path.join(project.root, "node_modules"))).length;
+    // The build keeps its caches in folders that start with a dot.
+    const packages = await countPackages();
     const created = await createPost(copy, { path: "jpa/studio-publish", title: "발행 확인", category: "JPA" });
     const file = remote.blog.file(created.path);
-    const draft = (await readFile(file, "utf8")).replace(/^description:.*$/m, 'description: "발행을 확인하는 글"').replace(/(\n---\r?\n)[\s\S]*$/, "$1\n## 확인\n\n본문입니다.\n");
+    const draft = (await readFile(file, "utf8")).replace(/^description:.*$/m, 'description: "발행을 확인하는 글"').replace(/^tags:.*(?:\r?\n +- .*)*$/m, "tags: [JPA]").replace(/(\n---\r?\n)[\s\S]*$/, "$1\n## 확인\n\n본문입니다.\n");
     await writeFile(file, `${draft}\n[[없는 글]]\n`);
     await publisher.prepare(created.path);
     const stopped = await settles();
@@ -213,7 +216,7 @@ test("새 글을 실제 검사와 빌드를 거쳐 발행한다", async () => {
     assert.match(done.url ?? "", /\/blog\/jpa\/studio-publish\/$/);
     assert.doesNotMatch(await readFile(file, "utf8"), /draft/);
     assert.equal(remote.git("status", "--short"), "");
-    assert.equal((await readdir(path.join(project.root, "node_modules"))).length, packages);
+    assert.equal(await countPackages(), packages);
   } finally {
     await publisher.close();
     await remote.remove();

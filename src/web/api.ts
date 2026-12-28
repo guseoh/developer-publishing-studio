@@ -1,4 +1,4 @@
-import type { CheckStatus, ExternalLink, ImageList, Library, PostDocument, PostSummary, PreviewStatus, PublishRun, RenamePlan, Series, Snapshot, NumberedEvent, StudioState } from "../shared/types.ts";
+import type { CheckStatus, ExternalLink, ImageList, Library, PostDocument, PostSummary, PublishRun, RenamePlan, Series, Snapshot, NumberedEvent, StudioState } from "../shared/types.ts";
 import { ConflictError } from "./document-session.ts";
 
 export class ApiError extends Error {
@@ -30,6 +30,8 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 
 const encode = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
+export const imageUrl = (image: string) => `/api/images/${encode(image)}`;
+
 export const api = {
   state: () => request<StudioState>("GET", "/api/state"),
   open: (path: string) => request<StudioState>("POST", "/api/project", { path }),
@@ -39,7 +41,7 @@ export const api = {
   addSeries: (series: Series) => request<Series>("POST", "/api/series", series),
   addImage: (post: string, name: string, file: File) => request<{ name: string }>("POST", `/api/images/${encode(post)}?name=${encodeURIComponent(name)}`, file),
   images: () => request<ImageList>("GET", "/api/images"),
-  imageUrl: (image: string) => `/api/images/${encode(image)}`,
+  imageUrl,
   planRename: (image: string, name: string) => request<RenamePlan>("POST", "/api/images-rename/plan", { image, name }),
   renameImage: (image: string, name: string, hashes: Record<string, string>) => request<{ to: string }>("POST", "/api/images-rename", { image, name, hashes }),
   discardImages: (images: string[]) => request<ImageList>("POST", "/api/trash", { images }),
@@ -56,8 +58,7 @@ export const api = {
   keep: (path: string, source: string) => request<unknown>("POST", `/api/snapshots/${encode(path)}`, { source }),
   format: (source: string) => request<{ source: string }>("POST", "/api/format", { source }),
   check: () => request<CheckStatus>("POST", "/api/check"),
-  previewReady: (path: string) => request<{ ready: boolean }>("GET", `/api/preview/${encode(path)}`),
-  preview: () => request<PreviewStatus>("POST", "/api/preview"),
+  render: (path: string, source: string) => request<{ html: string }>("POST", `/api/render/${encode(path)}`, { source }),
   publish: (post: string) => request<PublishRun>("POST", "/api/publish", { post }),
   approvePublish: (id: string, message: string) => request<PublishRun>("POST", `/api/publish/${id}/approve`, { message }),
   resumePublish: (id: string) => request<PublishRun>("POST", `/api/publish/${id}/resume`),

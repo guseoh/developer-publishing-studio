@@ -75,16 +75,6 @@ export type ProjectInfo = {
   dependenciesInstalled: boolean;
 };
 
-export type PreviewStatus = {
-  state: "stopped" | "starting" | "running" | "failed";
-  url?: string;
-  /** True when Studio started the server and will stop it. */
-  owned?: boolean;
-  message?: string;
-  /** The post whose front matter the dev server refused, and the entries it named. */
-  cause?: { post: string; fields: string[] };
-};
-
 export type CheckStatus = {
   state: "idle" | "running" | "done" | "failed";
   /** Paths are relative to the content folder. Files outside it keep their repository path. */
@@ -96,7 +86,6 @@ export type CheckStatus = {
 export type StudioState = {
   project: ProjectInfo | null;
   lastProject?: string;
-  preview: PreviewStatus;
   check: CheckStatus;
   publish: PublishRun[];
   /** Number of the last event this state includes. */
@@ -111,7 +100,6 @@ export type NumberedEvent = StudioEvent & { revision: number };
 export type StudioEvent =
   | { type: "file"; path: string; hash: string | null }
   | { type: "check"; check: CheckStatus }
-  | { type: "preview"; preview: PreviewStatus }
   | { type: "publish"; runs: PublishRun[] }
   | { type: "library" }
   | { type: "project" };

@@ -23,13 +23,13 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
 
   app.addHook("onRequest", async (request, reply) => {
     // Other websites can reach a local port. Host stops DNS rebinding; Origin and
-    // the cookie stop cross-site requests, including ones from the preview frame.
+    // the cookie stop cross-site requests, including ones from other local servers.
     const { host, origin } = request.headers;
     if (!origins.includes(`http://${host}`)) throw new StudioError(403, "host", "허용되지 않은 주소입니다.");
     if (origin !== undefined && !origins.includes(origin)) throw new StudioError(403, "origin", "다른 사이트에서 보낸 요청입니다.");
 
     reply.headers({
-      "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
       "Cross-Origin-Resource-Policy": "same-origin"
@@ -168,15 +168,10 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
 
   app.get<{ Params: { id: string } }>("/api/publish/:id/comparison", (request) => studio.workspace.publisher.comparison(request.params.id));
 
-  app.post("/api/preview", async () => {
-    await studio.workspace.preview.ensure();
-    return studio.workspace.preview.status;
-  });
-
-  app.get<{ Params: { "*": string } }>("/api/preview/*", async (request) => {
-    const { checks, preview } = studio.workspace;
-    const page = checks.status.urls[request.params["*"]];
-    return { ready: page !== undefined && await preview.ready(page) };
+  app.post<{ Params: { "*": string }; Body: { source: string } }>("/api/render/*", { schema: body({ source: { type: "string" } }) }, async (request) => {
+    const post = request.params["*"];
+    await studio.workspace.posts.directory(post);
+    return { html: await studio.workspace.renderer.render(post, request.body.source) };
   });
 
   app.get("/api/events", (request, reply) => {

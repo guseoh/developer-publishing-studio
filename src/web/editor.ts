@@ -17,8 +17,8 @@ import type { CommandId } from "./shortcuts.ts";
 const fromDisk = Annotation.define<boolean>();
 
 const highlight = HighlightStyle.define([
-  { tag: [t.heading1, t.heading2], fontSize: "1.28em", fontWeight: "700", color: "var(--heading)" },
-  { tag: t.heading3, fontSize: "1.14em", fontWeight: "700", color: "var(--heading)" },
+  { tag: [t.heading1, t.heading2], fontSize: "1.28em", lineHeight: "1.4", fontWeight: "700", color: "var(--heading)" },
+  { tag: t.heading3, fontSize: "1.14em", lineHeight: "1.4", fontWeight: "700", color: "var(--heading)" },
   { tag: [t.heading4, t.heading5, t.heading6], fontWeight: "700", color: "var(--heading)" },
   { tag: t.strong, fontWeight: "700", color: "var(--heading)" },
   { tag: t.emphasis, fontStyle: "italic" },
@@ -185,6 +185,15 @@ export class MarkdownEditor {
 
   get line(): number {
     return this.view.state.doc.lineAt(this.view.state.selection.main.head).number;
+  }
+
+  /** The first line on screen, with how far it is scrolled past as a fraction. 1 while the form above still shows. */
+  get topLine(): number {
+    const { view } = this;
+    const offset = this.#sheet.getBoundingClientRect().top - view.documentTop;
+    if (offset <= 0) return 1;
+    const block = view.lineBlockAtHeight(offset);
+    return view.state.doc.lineAt(block.from).number + Math.min(1, (offset - block.top) / Math.max(1, block.height));
   }
 
   /** Runs an editing command. Throws an explanation when it does not fit the selection. */

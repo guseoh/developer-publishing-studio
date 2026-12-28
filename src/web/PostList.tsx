@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Issue, PostSummary } from "../shared/types.ts";
 import { Icon, Mark } from "./Icon.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
+import { useStored } from "./stored.ts";
 
 type Props = {
   posts: PostSummary[];
@@ -17,14 +18,20 @@ type Props = {
 export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, onCollapse }: Props) {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState<"all" | "draft">("all");
+  /** Names of the groups that were folded. */
+  const [folded, setFolded] = useStored<string[]>("studio.folded", []);
   const drafts = posts.filter((post) => post.draft).length;
+  // A draft is not finished yet, so what it lacks is no news.
   const blocked = useMemo(() => new Set(issues.filter((issue) => issue.severity === "block").map((issue) => issue.file)), [issues]);
+  const searching = query.trim() !== "";
   const groups = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = posts.filter((post) => (only === "all" || post.draft)
       && words.every((word) => `${post.title} ${post.path} ${post.category}`.toLowerCase().includes(word)));
     return groupPosts(shown);
   }, [posts, only, query]);
+  const names = groups.map(([name]) => name);
+  const allFolded = names.length > 0 && names.every((name) => folded.includes(name));
 
   return (
     <nav className="posts" aria-label="글 목록">
@@ -33,31 +40,39 @@ export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, on
         <button className="icon-button" aria-label="글 목록 접기" title="글 목록 접기 (Ctrl+Shift+A)" onClick={onCollapse}><Icon name="sidebar" /></button>
       </header>
       <div className="posts-tools">
+        <button className="new" onClick={onNew}><Icon name="plus" />새 글</button>
         <label className="search"><Icon name="search" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="글 찾기" aria-label="글 검색" /></label>
         <div className="posts-row">
           <div className="choice" role="group" aria-label="글 상태">
             <button aria-pressed={only === "all"} onClick={() => setOnly("all")}>전체 {posts.length}</button>
             <button aria-pressed={only === "draft"} onClick={() => setOnly("draft")}>초안 {drafts}</button>
           </div>
-          <button className="new" onClick={onNew}><Icon name="plus" />새 글</button>
+          {names.length > 1 && !searching && <button className="icon-button" aria-label={allFolded ? "모두 펼치기" : "모두 접기"} title={allFolded ? "모두 펼치기" : "모두 접기"} onClick={() => setFolded(allFolded ? [] : names)}><Icon name={allFolded ? "unfold" : "fold"} /></button>}
         </div>
       </div>
       <div className="posts-groups">
-        {groups.map(([name, entries]) => (
-          <section key={name}>
-            <h2>{name}</h2>
-            <ul>
-              {entries.map((post) => (
-                <li key={post.path}>
-                  <button className="post" title={post.path} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
-                    <span className="post-title">{post.title}</span>
-                    {blocked.has(post.path) && <span className="tag-block">발행 막힘</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
+        {groups.map(([name, entries]) => {
+          const open = searching || !folded.includes(name);
+          return (
+            <section key={name}>
+              <h2>
+                <button className="group" aria-expanded={open} disabled={searching} data-current={!open && entries.some((post) => post.path === current)} onClick={() => setFolded(open ? [...folded, name] : folded.filter((entry) => entry !== name))}>
+                  <Icon name="chevron" /><span>{name}</span><span className="group-count">{entries.length}</span>
+                </button>
+              </h2>
+              {open && <ul>
+                {entries.map((post) => (
+                  <li key={post.path}>
+                    <button className="post" title={`${post.title}\n${post.path}`} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
+                      <span className="post-title">{post.title}</span>
+                      {!post.draft && blocked.has(post.path) && <span className="tag-block">발행 막힘</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>}
+            </section>
+          );
+        })}
         {groups.length === 0 && <p className="empty">{posts.length ? "조건에 맞는 글이 없습니다." : "아직 글이 없습니다. 새 글을 만들어 시작하세요."}</p>}
       </div>
     </nav>

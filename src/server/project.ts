@@ -21,6 +21,8 @@ export type Project = {
   /** Optional files Studio reads, as absolute paths inside the blog. */
   files: Partial<Record<FileName, string>>;
   commands: Record<CommandName, string[]>;
+  /** Keeps running and turns Markdown into HTML. Missing when the blog is too old for it. */
+  render?: string[];
   /** Missing when the blog is too old to be published from Studio. */
   publish?: {
     verify: string[];
@@ -97,6 +99,7 @@ export async function loadProject(folder: string): Promise<Project> {
     publish = { verify: readCommand("verify"), paths: paths as string[], deployMeta };
   }
 
+  const render = rawCommands.render === undefined ? undefined : readCommand("render");
   return {
     root,
     name: path.basename(root),
@@ -104,8 +107,9 @@ export async function loadProject(folder: string): Promise<Project> {
     contentPrefix: `${path.relative(root, contentDir).split(path.sep).join("/")}/`,
     files,
     commands,
+    ...(render ? { render } : {}),
     ...(publish ? { publish } : {}),
-    fingerprint: createHash("sha256").update(JSON.stringify(publish ? { ...commands, verify: publish.verify } : commands)).digest("hex")
+    fingerprint: createHash("sha256").update(JSON.stringify({ ...commands, render, verify: publish?.verify })).digest("hex")
   };
 }
 
@@ -120,7 +124,7 @@ export function dependenciesInstalled(project: Project): boolean {
 
 /** Commands shown to the person before Studio runs anything from the folder. */
 export function describeCommands(project: Project): string[] {
-  return [...[...Object.values(project.commands), ...(project.publish ? [project.publish.verify] : [])].map((command) => command.join(" ")), "astro dev"];
+  return [...Object.values(project.commands), project.render, project.publish?.verify].flatMap((command) => (command ? [command.join(" ")] : []));
 }
 
 /** Runs a blog command, using the Node that runs Studio. `cwd` may be another checkout of the blog. */

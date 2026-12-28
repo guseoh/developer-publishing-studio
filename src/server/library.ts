@@ -17,7 +17,7 @@ export async function readLibrary(project: Project): Promise<Library> {
     try {
       return parse(JSON.parse(withoutComments(await readFile(file, "utf8"))) as never);
     } catch (error) {
-      // Astro writes the schema, so it is missing until the dev server ran once.
+      // Astro writes the schema. The blog's render command has that done after a fresh install.
       if (name !== "schema" || (error as NodeJS.ErrnoException).code !== "ENOENT") {
         warnings.push(`${path.relative(project.root, file).split(path.sep).join("/")}을 읽지 못했습니다.`);
       }

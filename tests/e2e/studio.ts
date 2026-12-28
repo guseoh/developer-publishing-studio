@@ -7,6 +7,9 @@ import { createRemote, type Remote } from "../fixtures/github.ts";
 
 export { expect, post };
 
+/** Opens the entries of the post's front matter. */
+export const openInfo = (page: Page) => page.getByRole("button", { name: /^글 정보/, expanded: false }).click();
+
 /** Chooses a command from the menu of the open post. */
 export async function more(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: "더 보기" }).click();
@@ -96,4 +99,4 @@ export const test = base.extend<{ onGitHub: boolean; remote: Remote | null; blog
 });
 
 /** What axe finds wrong on the page. */
-export const violations = async (page: Page) => (await new AxeBuilder({ page }).exclude("iframe").analyze()).violations.map((entry) => `${entry.id}: ${entry.nodes[0]?.html}`);
+export const violations = async (page: Page) => (await new AxeBuilder({ page }).analyze()).violations.map((entry) => `${entry.id}: ${entry.nodes[0]?.html}`);

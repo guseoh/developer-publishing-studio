@@ -12,7 +12,7 @@ import { setField } from "../shared/frontmatter.ts";
 import { findHeadings } from "./headings.ts";
 import { Icon } from "./Icon.tsx";
 import { ImagesDialog } from "./Images.tsx";
-import { type Change, InfoForm, isEditable, seriesChanges } from "./InfoForm.tsx";
+import { type Change, InfoForm, isEditable, isUnfinished, seriesChanges } from "./InfoForm.tsx";
 import { LinksDialog } from "./Links.tsx";
 import { Menu } from "./Menu.tsx";
 import { imageTargets, linkTargets, suggestImageName } from "./names.ts";
@@ -21,22 +21,9 @@ import { PreviewPane } from "./PreviewPane.tsx";
 import { Problems } from "./Problems.tsx";
 import { describeRun, PublishSheet } from "./Publish.tsx";
 import { type CommandId, findShortcut, keysOf } from "./shortcuts.ts";
+import { useStored } from "./stored.ts";
 
 const SAVE_LABEL: Record<SaveState["kind"], string> = { saved: "저장됨", dirty: "입력 중", saving: "저장 중", conflict: "저장 멈춤", error: "저장하지 못함" };
-
-function useStored<T extends string | number | boolean>(key: string, initial: T): [T, (value: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(key) ?? "") as T;
-    } catch {
-      return initial;
-    }
-  });
-  return [value, (next) => {
-    setValue(next);
-    localStorage.setItem(key, JSON.stringify(next));
-  }];
-}
 
 const pathFromHash = () => {
   try {
@@ -58,7 +45,6 @@ type Props = { initial: StudioState; onReload: (state: StudioState) => void; onS
 export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [posts, setPosts] = useState<PostSummary[]>([]);
   const [check, setCheck] = useState(initial.check);
-  const [preview, setPreview] = useState(initial.preview);
   const [runs, setRuns] = useState(initial.publish);
   /** The run whose sheet is open. */
   const [shown, setShown] = useState<string | null>(null);
@@ -71,6 +57,10 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [showList, setShowList] = useStored<boolean>("studio.list", true);
   const [showPreview, setShowPreview] = useStored<boolean>("studio.preview", true);
   const [showProblems, setShowProblems] = useStored<boolean>("studio.problems", false);
+  /** Whether the form shows its entries. What is complete stays folded. */
+  const [showInfo, setShowInfo] = useState(false);
+  /** The title in the header takes over once the one on the sheet is out of sight. */
+  const [scrolled, setScrolled] = useState(false);
   /** Shows the front matter as text below the form too. */
   const [showSource, setShowSource] = useState(false);
   const [quoteKey, setQuoteKey] = useStored<boolean>("studio.quoteKey", true);
@@ -148,9 +138,11 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       });
       setCurrent(path);
       setText(document.source);
+      setShowInfo(isUnfinished(document.source));
       sheet.current.scrollTop = 0;
       pendingLine.current = line ?? null;
       history.replaceState(null, "", `#${encodeURIComponent(path)}`);
+      localStorage.setItem("studio.last", path);
     } catch (error) {
       setNotice(error instanceof Error && error.message !== "conflict" ? error.message : `글을 찾을 수 없습니다: ${path}`);
     }
@@ -158,15 +150,10 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
 
   // The effects below subscribe once and read the latest state through refs.
   useEffect(() => {
-    const seen = { check: initial.revision, preview: initial.revision, publish: initial.revision };
+    const seen = { check: initial.revision, publish: initial.revision };
     const stop = listen((event) => {
       if (event.type in seen) seen[event.type as keyof typeof seen] = event.revision;
       if (event.type === "check") setCheck(event.check);
-      if (event.type === "preview") {
-        setPreview(event.preview);
-        // Astro writes the list of front matter entries when it starts.
-        if (event.preview.state === "running") void loadLibrary();
-      }
       if (event.type === "publish") setRuns(event.runs);
       if (event.type === "library") void loadLibrary();
       if (event.type === "project") api.state().then(onReload, () => undefined);
@@ -183,12 +170,18 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         if (!state.project?.trusted) return onReload(state);
         // An event that came while this answer was on its way is newer.
         if (state.revision >= seen.check) setCheck(state.check);
-        if (state.revision >= seen.preview) setPreview(state.preview);
         if (state.revision >= seen.publish) setRuns(state.publish);
       }, (error: Error) => setNotice(error.message));
     }, () => setOnline(false));
     const first = pathFromHash();
     if (first) void openPost(first);
+    else {
+      // Goes on with the last post, unless it is gone or belongs to another blog.
+      const last = localStorage.getItem("studio.last");
+      if (last) api.posts().then((list) => {
+        if (!opening.current && list.some((entry) => entry.path === last)) void openPost(last);
+      }, () => undefined);
+    }
     return () => {
       stop();
       session.current?.dispose();
@@ -271,10 +264,11 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
 
   const headings = useMemo(() => findHeadings(text), [text]);
   const infoIssues = mine.filter((issue) => issue.rule === "frontmatter" && issue.severity === "block");
-  const staleReason = !current ? null
-    : save.kind === "conflict" || save.kind === "error" ? "저장되지 않은 내용이 있어 미리보기가 최신이 아닙니다."
-    : infoIssues.length ? "글 정보에 오류가 있어 미리보기가 최신이 아닙니다. 문제를 고치면 다시 갱신됩니다." : null;
-  const freshness = staleReason ? "stale" : save.kind === "saved" ? "fresh" : "pending";
+  const unsettled = infoIssues.length > 0;
+  useEffect(() => {
+    if (unsettled) setShowInfo(true);
+  }, [current, unsettled]);
+  const letters = useMemo(() => text.replace(/^---\n[\s\S]*?\n---(\n|$)/, "").replace(/\s/g, "").length, [text]);
   const blocked = mine.filter((issue) => issue.severity === "block").length;
 
   const go = (issue: Issue) => {
@@ -313,6 +307,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const goTo = (line: number) => {
     if (editor.current?.goToLine(line) !== false || !sheet.current) return;
     sheet.current.scrollTop = 0;
+    flushSync(() => setShowInfo(true));
     const named = mine.find((issue) => issue.line === line)?.message.match(/`(\w+)`/)?.[1];
     sheet.current.querySelector<HTMLElement>(`[data-field="${named ?? "title"}"] :is(input, textarea, select)`)?.focus();
   };
@@ -363,6 +358,13 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       ]
     })
   };
+  /** A link in the preview: another post opens here, everything else in the browser. */
+  const follow = (href: string) => {
+    if (/^https?:/.test(href)) return void window.open(href, "_blank", "noopener");
+    const path = Object.entries(check.urls).find(([, url]) => url === href.replace(/#.*$/, ""))?.[0];
+    if (path) void openPost(path);
+    else setNotice(`Studio에서 열 수 없는 링크입니다: ${href}`);
+  };
   const resolve = (choice: "mine" | "disk") => {
     const deleted = save.kind === "conflict" && save.disk === null;
     session.current?.resolve(choice).then(() => {
@@ -412,15 +414,12 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
               <button className="icon-button" aria-label="새 글" title="새 글" onClick={newPost}><Icon name="plus" /></button>
             </>}
             {current && <>
-              <div className="pane-title">
+              <div className="pane-title" data-scrolled={scrolled}>
                 <h1>{post?.title ?? current}</h1>
+                <span className="pane-path">{current}</span>
                 {post?.draft && <span className="tag-draft">초안</span>}
-                <span className="status-save" data-state={save.kind}>{SAVE_LABEL[save.kind]}</span>
               </div>
               <div className="pane-actions">
-                <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
-                  <Icon name={mine.length || check.state === "failed" ? "alert" : "check"} />{check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
-                </button>
                 <button className="icon-button" aria-label="이미지 넣기" title="이미지 넣기" onClick={() => picker.current?.click()}><Icon name="image" /></button>
                 <Menu label="더 보기" items={[
                   { label: "포맷", keys: keysOf("format"), run: format },
@@ -449,10 +448,11 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
             </div>
           )}
           {save.kind === "error" && <div className="banner" role="alert"><p>{save.message} 내용은 화면에 남아 있으며 계속 다시 시도합니다.</p><button onClick={() => void session.current?.flush()}>지금 저장</button></div>}
-          <div className="sheet" ref={sheet} hidden={!current}>
+          <div className="sheet" ref={sheet} hidden={!current} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 64)}>
             <div className="page">
               {current && <InfoForm
                 key={current} text={text} library={library} posts={posts} issues={infoIssues}
+                open={showInfo} onToggle={() => setShowInfo(!showInfo)}
                 images={imageTargets(library.images, current).filter((image) => image.near).map((image) => image.name)}
                 onChange={changeInfo} onNewSeries={() => setDialog("new-series")} onWrite={() => editor.current?.view.focus()}
               />}
@@ -461,7 +461,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
           </div>
           {!current && <div className="start">
             <h2>무엇을 쓸까요?</h2>
-            <p>목록에서 글을 고르면 편집과 미리보기가 함께 열립니다.</p>
+            <p>목록에서 글을 고르거나 새로 시작하세요.</p>
             <button className="primary" onClick={newPost}>새 글 쓰기</button>
           </div>}
           {showProblems && current && <Problems check={check} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
@@ -473,18 +473,23 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
             ))}
             <p className="notice" role="status">{notice}</p>
           </div>
+          {current && <footer className="status">
+            <span className="status-save" data-state={save.kind}>{SAVE_LABEL[save.kind]}</span>
+            <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
+              <Icon name={mine.length || check.state === "failed" ? "alert" : "check"} />{check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
+            </button>
+            <span className="status-letters">{letters.toLocaleString("ko")}자</span>
+          </footer>}
         </section>
         {showPreview && current && <>
           <div
-            className="seam" data-state={freshness} role="separator" aria-orientation="vertical" aria-label="편집과 미리보기 폭"
+            className="seam" role="separator" aria-orientation="vertical" aria-label="편집과 미리보기 폭"
             aria-valuenow={share} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
-            title={staleReason ?? (freshness === "fresh" ? "미리보기가 최신입니다" : "저장하면 미리보기에 반영됩니다")}
             onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={drag} onKeyDown={nudge}
           />
           <PreviewPane
-            post={current} status={preview} url={check.urls[current]} headings={headings} staleReason={staleReason}
-            onRetry={() => void api.preview().then(setPreview, (error: Error) => setNotice(error.message))}
-            onHeading={(heading) => goTo(heading.line)} onOpen={(path) => void openPost(path, 1)}
+            post={current} text={text} online={online} headings={headings} sheet={sheet} topLine={() => editor.current?.topLine ?? 1}
+            onHeading={(heading) => goTo(heading.line)} onLink={follow}
           />
         </>}
       </main>

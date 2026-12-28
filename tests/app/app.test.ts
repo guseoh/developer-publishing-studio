@@ -17,7 +17,7 @@ const picture = (name: string) => {
   powershell("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save($env:FILE)", { FILE: path.resolve(process.env.STUDIO_PICTURES, `${name}.png`) });
 };
 /** The node processes that belong to this test's Studio or its blog. */
-const servers = () => Number(powershell("@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'main.ts.*--app|astro.*dev' }).Count"));
+const servers = () => Number(powershell("@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'main.ts.*--app|render.mjs' }).Count"));
 
 let blog: Fixture;
 let exe: string;
@@ -45,7 +45,7 @@ test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, t
     await page.getByRole("button", { name: "열기" }).click();
     await page.getByRole("button", { name: "허용하고 열기" }).click();
     await page.getByRole("button", { name: "하나" }).click();
-    await page.frameLocator("iframe").locator("main").getByText("본문입니다.").waitFor();
+    await page.locator(".stage").getByText("본문입니다.").waitFor();
     const title = () => powershell(`(Get-Process -Id ${app.child.pid}).MainWindowTitle`);
     await until(() => title() === "하나 - Publishing Studio", "창 제목이 글 제목을 따르지 않습니다.");
     picture("app");

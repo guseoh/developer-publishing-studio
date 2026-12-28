@@ -7,9 +7,9 @@ import { StudioError } from "./errors.ts";
 import { Images } from "./images.ts";
 import { Links } from "./links.ts";
 import { PostStore, isPostName } from "./posts.ts";
-import { Preview } from "./preview.ts";
 import { dependenciesInstalled, describeCommands, loadProject, type Project } from "./project.ts";
 import { Publisher, type PublishOptions } from "./publish.ts";
+import { Renderer } from "./renderer.ts";
 import { SettingsStore } from "./settings.ts";
 import { SnapshotStore } from "./snapshots.ts";
 
@@ -20,7 +20,7 @@ type Workspace = {
   images: Images;
   links: Links;
   checks: CheckRunner;
-  preview: Preview;
+  renderer: Renderer;
   publisher: Publisher;
   watcher: FSWatcher;
 };
@@ -91,7 +91,6 @@ export class Studio {
     return {
       project: this.#project && this.#describe(this.#project),
       ...(lastProject ? { lastProject } : {}),
-      preview: this.#workspace?.preview.status ?? { state: "stopped" },
       check: this.#workspace?.checks.status ?? { state: "idle", issues: [], urls: {} },
       publish: this.#workspace?.publisher.runs ?? [],
       revision: this.#revision
@@ -114,12 +113,8 @@ export class Studio {
     const posts = new PostStore(project.contentDir, snapshots);
     const images = new Images(project, posts, this.#dataDir);
     const links = new Links(project, posts, this.#dataDir);
-    const preview = new Preview(project, (status) => this.#emit({ type: "preview", preview: status }));
-    const checks = new CheckRunner(project, (check) => {
-      this.#emit({ type: "check", check });
-      const { cause } = preview.status;
-      if (cause && check.state === "done" && !check.issues.some((issue) => issue.file === cause.post && issue.rule === "frontmatter")) void preview.ensure();
-    });
+    const renderer = new Renderer(project);
+    const checks = new CheckRunner(project, (check) => this.#emit({ type: "check", check }));
     const publisher = new Publisher(project, posts, this.#dataDir, (runs) => this.#emit({ type: "publish", runs }), { links, ...this.#publishing });
     const watcher = watch([project.contentDir, ...Object.values(project.files)], {
       ignoreInitial: true,
@@ -138,10 +133,10 @@ export class Studio {
     watcher.on("error", (error) => console.error("파일 감시 오류:", (error as Error).message));
     await new Promise<void>((resolve) => watcher.once("ready", () => resolve()));
     this.#project = project;
-    this.#workspace = { project, posts, snapshots, images, links, checks, preview, publisher, watcher };
+    this.#workspace = { project, posts, snapshots, images, links, checks, renderer, publisher, watcher };
     await publisher.start();
     checks.schedule(0);
-    void preview.ensure();
+    renderer.start();
   }
 
   async #closeWorkspace(): Promise<void> {
@@ -150,7 +145,7 @@ export class Studio {
     this.#project = null;
     if (!workspace) return;
     workspace.checks.close();
-    workspace.preview.close();
+    workspace.renderer.close();
     await workspace.publisher.close();
     await workspace.watcher.close();
   }
