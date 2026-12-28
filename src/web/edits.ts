@@ -192,3 +192,10 @@ export function leaveQuote(lineText: string): string | null {
   const outer = match[1]!;
   return `${outer.trimEnd()}\n${outer}`;
 }
+
+/** Puts an image in its own paragraph when it lands next to a heading or a sentence. */
+export function placeImage(image: string, before: string, after: string): string {
+  if (!before.trim() && after.trim()) return `${image}\n\n${before}`;
+  const container = /^\s*(?:[-*+>|]|\d+[.)])/.test(before);
+  return before.trim() && !after.trim() && !container ? `\n\n${image}` : image;
+}
