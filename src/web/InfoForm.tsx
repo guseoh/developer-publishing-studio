@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Field, Issue, Library, PostSummary } from "../shared/types.ts";
 import { fits, readInfo, type Value } from "../shared/frontmatter.ts";
+import { Icon } from "./Icon.tsx";
 
 export const LABELS: Record<string, string> = {
   title: "제목", description: "설명", date: "작성일", updated: "고친 날", lastVerified: "다시 확인한 날", category: "카테고리", tags: "태그",
@@ -23,6 +24,9 @@ type Props = {
   posts: PostSummary[];
   images: string[];
   issues: Issue[];
+  /** Whether the entries can be changed or are only summed up in one line. */
+  open: boolean;
+  onToggle: () => void;
   onChange: (changes: Change[]) => void;
   onNewSeries: () => void;
   /** Enter in the last heading line goes on to the text. */
@@ -35,12 +39,18 @@ export function explain(issue: Issue): string {
   return field ? `발행하려면 필요한 항목이 비어 있습니다: ${LABELS[field] ?? field}` : issue.message;
 }
 
+/** Whether something is still missing that the form asks for. */
+export function isUnfinished(text: string): boolean {
+  const { category, tags } = readInfo(text).values;
+  return !category || !Array.isArray(tags) || tags.length === 0;
+}
+
 /** Whether the form can show this post, so that its front matter need not be read as text. */
 export function isEditable(text: string, library: Library): boolean {
   return library.fields.length > 0 && !readInfo(text).locked;
 }
 
-export function InfoForm({ text, library, posts, images, issues, onChange, onNewSeries, onWrite }: Props) {
+export function InfoForm({ text, library, posts, images, issues, open, onToggle, onChange, onNewSeries, onWrite }: Props) {
   const info = useMemo(() => readInfo(text), [text]);
   const categories = useMemo(() => mostUsed(posts.map((post) => post.category)), [posts]);
   const tags = useMemo(() => {
@@ -50,7 +60,7 @@ export function InfoForm({ text, library, posts, images, issues, onChange, onNew
   }, [library.tags, posts]);
 
   if (info.locked) return <section className="info" aria-label="글 정보"><p className="info-note">{info.locked}</p></section>;
-  if (!library.fields.length) return <section className="info" aria-label="글 정보"><p className="info-note">블로그 개발 서버가 시작되면 제목과 글 정보를 여기서 고칠 수 있습니다. 그동안은 아래 원문에서 고쳐 주세요.</p></section>;
+  if (!library.fields.length) return <section className="info" aria-label="글 정보"><p className="info-note">글 정보 항목을 준비하고 있습니다. 그동안은 아래 원문에서 고쳐 주세요.</p></section>;
 
   const chooseSeries = (id: string) => {
     if (id === NEW_SERIES) return onNewSeries();
@@ -101,12 +111,18 @@ export function InfoForm({ text, library, posts, images, issues, onChange, onNew
   const first = named(FIRST).filter((field) => field.name !== "chapter" || info.values.series || info.values.chapter !== undefined);
   const rest = library.fields.filter((field) => ![...HEAD, ...FIRST].includes(field.name));
   const used = rest.filter((field) => field.name !== "draft" && info.values[field.name] !== undefined).length;
+  const plain = (name: string) => String(info.values[name] ?? "");
+  const series = library.series.find((entry) => entry.id === info.values.series)?.title ?? plain("series");
+  const summary = [plain("category"), plain("date"), ...(Array.isArray(info.values.tags) ? info.values.tags.map((tag) => `#${tag}`) : []), series && `${series} ${plain("chapter")}`.trim()].filter(Boolean);
   return (
     <section className="info" aria-label="글 정보">
       <div className="info-head">{named(HEAD).map(control)}</div>
       {issues.map((issue) => <p key={issue.message} className="info-issue">{explain(issue)}</p>)}
-      <div className="info-fields">{first.map(control)}</div>
-      {rest.length > 0 && (
+      <button className="info-toggle" aria-expanded={open} title={open ? "글 정보 접기" : "글 정보 고치기"} onClick={onToggle}>
+        <Icon name="chevron" /><span>글 정보</span>{!open && summary.map((value, index) => <span key={index} className="info-value">{value}</span>)}
+      </button>
+      {open && <div className="info-fields">{first.map(control)}</div>}
+      {open && rest.length > 0 && (
         <details>
           <summary>다른 항목{used > 0 && ` (${used}개 사용 중)`}</summary>
           <div className="info-fields">{rest.map(control)}</div>

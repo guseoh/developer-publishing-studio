@@ -17,7 +17,6 @@ export function Menu({ label, items, className = "icon-button", align = "end", c
     const outside = (event: Event) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
-    // The preview is another page: clicking it only shows as this window losing the focus.
     const left = () => setOpen(false);
     addEventListener("pointerdown", outside, true);
     addEventListener("blur", left);

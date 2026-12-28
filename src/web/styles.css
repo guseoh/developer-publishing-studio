@@ -76,19 +76,27 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 .posts-blog { max-width: 100%; padding: 5px 8px; gap: 8px; color: var(--heading); font-weight: 650; }
 .posts-blog > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .posts-blog > .icon { color: var(--faint); }
-.posts-tools { display: grid; gap: 10px; flex: none; padding: 2px 12px 12px; }
+.posts-tools { display: grid; gap: 8px; flex: none; padding: 2px 12px 8px; }
 .search { position: relative; display: block; }
 .search .icon { position: absolute; left: 10px; top: 9px; color: var(--faint); pointer-events: none; }
 .search input { width: 100%; padding-left: 33px; border-color: var(--border); }
 .posts-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.posts-row .new { padding: 4px 10px 4px 7px; gap: 4px; border-color: var(--control-border); background: var(--bg); color: var(--heading); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.new { height: 34px; border-color: var(--control-border); background: var(--bg); color: var(--heading); font-weight: 600; }
+.posts-row .icon-button { width: 28px; height: 28px; }
 .choice { display: flex; gap: 2px; }
 .choice button { padding: 4px 9px; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .choice button[aria-pressed="true"] { background: var(--surface-2); color: var(--heading); font-weight: 600; }
 .posts-groups { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 20px; }
-.posts-groups h2 { padding: 14px 10px 5px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
-.posts-groups section:first-child h2 { padding-top: 4px; }
-.post { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 10px; text-align: left; }
+.posts-groups section { padding-bottom: 6px; }
+.posts-groups h2 { font-size: 13px; }
+.group { justify-content: start; gap: 5px; width: 100%; padding: 4px 8px 4px 5px; color: var(--muted); font-weight: 600; }
+.group:disabled { opacity: 1; }
+.group .icon { width: 14px; height: 14px; transition: transform 0.12s; }
+.group[aria-expanded="false"] .icon, .info-toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
+.group > span:nth-of-type(1) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group[data-current="true"] { color: var(--accent-strong); }
+.group-count { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
+.post { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; padding: 5px 10px 5px 24px; font-size: 13.5px; text-align: left; }
 .post-title { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
 .post[aria-current] { background: var(--bg); color: var(--heading); font-weight: 650; box-shadow: 0 0 0 1px var(--border); }
 
@@ -111,18 +119,24 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 .desk[data-preview="true"] { grid-template-columns: var(--split) minmax(0, 1fr); position: relative; }
 .writing, .preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .writing { container: writing / inline-size; }
-.preview { background: var(--chrome); border-left: 1px solid var(--border); }
+.preview { border-left: 1px solid var(--border); }
 .pane-head { display: flex; align-items: center; gap: 6px; height: 52px; flex: none; padding: 0 12px; }
 .pane-title { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; padding-left: 6px; }
-.pane-title h1 { overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.pane-title :is(h1, .pane-path) { overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.pane-title h1 { color: var(--heading); font-weight: 600; }
+/* The sheet starts with the title, so the header only shows it once that is gone. */
+.pane-title[data-scrolled="false"] h1 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.pane-title[data-scrolled="true"] .pane-path { display: none; }
 .pane-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; white-space: nowrap; }
-.pane-actions > button:not(.icon-button, .primary) { height: 32px; padding: 0 9px; color: var(--muted); font-size: 13px; }
 .pane-actions > button.primary { height: 32px; margin-left: 8px; padding: 0 16px; }
-.pane-actions .problems-button[aria-pressed="true"] { background: var(--surface-2); color: var(--heading); }
-.pane-actions .problems-button[data-alert="true"] { color: var(--block); font-weight: 600; }
-.status-save { flex: none; color: var(--faint); font-size: 12.5px; white-space: nowrap; }
+.status { display: flex; align-items: center; gap: 6px; flex: none; height: 30px; padding: 0 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.status-save { min-width: 52px; padding-left: 6px; }
+.status-letters { margin-left: auto; font-variant-numeric: tabular-nums; }
+.problems-button { gap: 5px; height: 24px; padding: 0 8px; }
+.problems-button .icon { width: 14px; height: 14px; }
+.problems-button[aria-pressed="true"] { background: var(--surface-2); color: var(--heading); }
+.problems-button[data-alert="true"] { color: var(--block); font-weight: 600; }
 .status-save[data-state="conflict"], .status-save[data-state="error"] { color: var(--block); font-weight: 600; }
-@container writing (max-width: 620px) { .status-save[data-state="saved"] { display: none; } }
 
 /* The sheet: heading, properties and text scroll together, like the page they become. */
 .sheet { flex: 1; min-height: 0; overflow: auto; }
@@ -133,14 +147,18 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 .start p { color: var(--muted); }
 .start .primary { margin-top: 12px; padding: 8px 18px; }
 
-.info { margin: 0 10px 10px calc(var(--margin) + 10px); padding-bottom: 18px; border-bottom: 1px solid var(--border); container-type: inline-size; }
+.info { margin: 0 10px 8px calc(var(--margin) + 10px); padding-bottom: 12px; border-bottom: 1px solid var(--border); container-type: inline-size; }
 .info-head .info-row { display: block; }
 .info-head label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .info-head :is(textarea, input) { width: 100%; padding: 0; border: 0; border-radius: 3px; background: none; field-sizing: content; resize: none; word-break: keep-all; overflow-wrap: anywhere; }
 .info-head :is(textarea, input):focus-visible { outline: none; }
 .info-head [data-field="title"] :is(textarea, input) { color: var(--heading); font-size: 30px; font-weight: 750; line-height: 1.32; letter-spacing: -0.015em; }
 .info-head [data-field="description"] :is(textarea, input) { margin-top: 8px; color: var(--muted); font-size: 16px; line-height: 1.65; }
-.info-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 20px; margin-top: 16px; font-size: 14px; }
+/* One line for what is settled. The whole line opens the entries. */
+.info-toggle { flex-wrap: wrap; justify-content: start; gap: 3px 12px; width: calc(100% + 18px); margin: 12px -8px 0 -10px; padding: 5px 8px; color: var(--muted); font-size: 13px; text-align: left; }
+.info-toggle .icon { width: 14px; height: 14px; margin-right: -7px; transition: transform 0.12s; }
+.info-value { color: var(--ink); }
+.info-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 20px; margin-top: 6px; font-size: 14px; }
 .info-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; }
 .info-row:is([data-field="tags"], [data-field="summary"], [data-field="testedWith"], [data-field="aliases"]) { grid-column: 1 / -1; }
 .info-row > label, .info summary { color: var(--muted); font-size: 13px; }
@@ -168,29 +186,23 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 .info-fields .tags input:is(:hover, :focus) { background: none; }
 @container (max-width: 500px) { .info-fields { grid-template-columns: minmax(0, 1fr); } }
 
-/* Drag to share the width. Amber: the page beside it is out of date. */
+/* Drag to share the width. */
 .seam { position: absolute; z-index: 5; top: 0; bottom: 0; left: calc(var(--split) - 4px); width: 9px; cursor: col-resize; touch-action: none; }
 .seam::before { content: ""; position: absolute; inset: 0 3px; background: transparent; transition: background-color 0.15s; }
 .seam:is(:hover, :active, :focus-visible)::before { background: var(--accent); }
-.seam[data-state="stale"]::before { inset: 0 3px 0 4px; background: var(--warn-line); }
 .seam:focus-visible { outline: none; }
 
 .preview .pane-head { font-size: 13px; }
-.preview .pane-head > .choice { margin-right: auto; }
+.preview .pane-head h2 { margin-right: auto; padding-left: 6px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .preview .pane-head select { field-sizing: content; min-width: 0; max-width: 200px; padding: 4px 6px; border-color: transparent; background: transparent; color: var(--muted); }
 .preview .pane-head select:hover { background: var(--surface-2); }
 .preview .pane-head option { background: var(--bg); color: var(--ink); }
-.preview-stale { flex: none; padding: 8px 16px; background: var(--warn-soft); color: var(--warn); font-size: 13px; }
-.stage { position: relative; flex: 1; min-height: 0; overflow: hidden; border-top: 1px solid var(--border); }
-.stage iframe { display: block; border: 0; transform-origin: 0 0; background: var(--bg); }
-.preview-empty { display: grid; gap: 12px; align-content: center; justify-items: start; max-width: 540px; height: 100%; margin: 0 auto; padding: 24px; overflow: auto; color: var(--muted); }
-.preview-empty h2 { color: var(--heading); font-size: 17px; font-weight: 650; }
-.preview-empty pre { max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
-.preview-empty dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; }
-.preview-empty dd { color: var(--heading); overflow-wrap: anywhere; }
-.preview-empty .busy { justify-self: center; }
+.preview-problem { flex: none; padding: 8px 16px; background: var(--warn-soft); color: var(--warn); font-size: 13px; }
+.stage { position: relative; flex: 1; min-height: 0; overflow: auto; }
+.stage:focus-visible { outline-offset: -2px; }
+.preview-empty { position: absolute; inset: 0; padding: 24px 34px; color: var(--faint); }
 .row { display: flex; gap: 8px; }
-.preview-empty button:not(.primary), .banner button, .problems-failed button, .problems li > button:last-child:not(.problem) { border-color: var(--control-border); background: var(--bg); color: var(--ink); }
+.banner button, .problems-failed button, .problems li > button:last-child:not(.problem) { border-color: var(--control-border); background: var(--bg); color: var(--ink); }
 
 .banner { display: flex; align-items: center; gap: 8px; flex: none; margin: 0 12px 8px; padding: 9px 12px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); }
 .banner p { flex: 1; }
@@ -199,6 +211,7 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 /* What is happening elsewhere, over the end of the sheet */
 .notices { position: absolute; z-index: 6; left: 14px; right: 14px; bottom: 14px; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; pointer-events: none; }
 .notices > * { pointer-events: auto; }
+.writing:has(.status) .notices { bottom: 44px; }
 .problems + .notices { position: static; padding: 8px 14px; border-top: 1px solid var(--border); }
 .problems + .notices:not(:has(button, .notice:not(:empty))) { display: none; }
 .run, .notice { max-width: 440px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); box-shadow: var(--shadow); font-size: 13px; }

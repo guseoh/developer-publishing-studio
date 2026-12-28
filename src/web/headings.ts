@@ -1,10 +1,7 @@
-import GithubSlugger from "github-slugger";
+export type Heading = { line: number; depth: number; text: string };
 
-export type Heading = { line: number; depth: number; text: string; id: string };
-
-/** Headings with the ids Astro gives them, for jumping inside the preview. */
+/** The post's headings, for jumping to them and for naming pictures. */
 export function findHeadings(source: string): Heading[] {
-  const slugger = new GithubSlugger();
   const lines = source.split("\n");
   const headings: Heading[] = [];
   let index = 0;
@@ -32,7 +29,7 @@ export function findHeadings(source: string): Heading[] {
       .replace(/(\*\*|__)(.+?)\1/g, "$2")
       .replace(/(?<![\w*])\*([^*]+)\*(?![\w*])/g, "$1")
       .replace(/~~(.+?)~~/g, "$1");
-    headings.push({ line: index + 1, depth: match[1].length, text, id: slugger.slug(text) });
+    headings.push({ line: index + 1, depth: match[1].length, text });
   }
   return headings;
 }

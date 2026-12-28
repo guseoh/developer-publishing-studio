@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import type { Library, StudioEvent, StudioState } from "../../src/shared/types.ts";
 import { createApp } from "../../src/server/app.ts";
 import { parseCheckOutput } from "../../src/server/checks.ts";
-import { findCause, parseDevFile, Preview } from "../../src/server/preview.ts";
+import { Renderer } from "../../src/server/renderer.ts";
 import { loadProject } from "../../src/server/project.ts";
 import { Studio } from "../../src/server/studio.ts";
 import { createBlog, type Fixture, post, until } from "../fixtures/blog.ts";
@@ -70,7 +68,7 @@ test("허용하기 전에는 블로그의 명령을 실행하지 않는다", asy
   await writeFile(path.join(blog.root, "check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync("ran", "");`);
   const state = (await call("/api/project", { method: "POST", body: { path: blog.root } })).json<StudioState>();
   assert.equal(state.project?.trusted, false);
-  assert.deepEqual(state.project?.commands, ["node check.mjs", "node format.mjs", "node new.mjs", "node verify.mjs", "astro dev"]);
+  assert.deepEqual(state.project?.commands, ["node check.mjs", "node format.mjs", "node new.mjs", "node render.mjs", "node verify.mjs"]);
   assert.equal((await call("/api/posts")).statusCode, 403);
   await new Promise((resolve) => setTimeout(resolve, 400));
   await assert.rejects(readFile(path.join(blog.root, "ran")));
@@ -108,7 +106,7 @@ test("열 수 없는 폴더는 이유를 알린다", async () => {
   }
 });
 
-test("저장하면 검사가 다시 돌고 문제와 미리보기 주소가 나온다", async () => {
+test("저장하면 검사가 다시 돌고 문제와 글 주소가 나온다", async () => {
   await openAndTrust();
   await until(async () => (await studio.state()).check.state === "done");
   assert.deepEqual((await studio.state()).check.urls, { "jpa/one.md": "/blog/jpa/one/" });
@@ -126,25 +124,17 @@ test("다른 프로그램의 변경과 삭제를 알린다", async () => {
   assert.ok(added.type === "file" && added.hash);
 });
 
-test("미리보기 서버를 시작하고, 끝날 때 직접 시작한 것만 끝낸다", async () => {
+const render = (source: string, target = "jpa/one.md") => call(`/api/render/${target}`, { method: "POST", body: { source } });
+
+test("블로그의 명령으로 본문을 그리고, 닫으면 함께 끝낸다", async () => {
   await openAndTrust();
-  const running = await until(async () => {
-    const { preview } = await studio.state();
-    return preview.state === "running" ? preview : null;
-  });
-  assert.equal(running.owned, true);
-  const pid = JSON.parse(await readFile(path.join(blog.root, ".astro/dev.json"), "utf8")).pid as number;
-
-  const second = new Studio(blog.data);
-  await second.openLast();
-  const joined = await until(async () => {
-    const { preview } = await second.state();
-    return preview.state === "running" ? preview : null;
-  });
-  assert.deepEqual([joined.url, joined.owned], [running.url, false]);
-  await second.close();
-  assert.doesNotThrow(() => process.kill(pid, 0));
-
+  const { pid } = studio.workspace.renderer;
+  assert.ok(pid, "여는 동안 미리 시작한다");
+  assert.deepEqual((await render("---\ntitle: x\n---\n\n## 제목\n")).json(), { html: "<!--line:5-->\n<h2>제목</h2>" });
+  const answers = await Promise.all(["가", "나", "다"].map((text) => render(text)));
+  assert.deepEqual(answers.map((answer) => answer.json<{ html: string }>().html.slice(-8)), ["<p>가</p>", "<p>나</p>", "<p>다</p>"].map((html) => html.slice(-8)));
+  assert.equal(studio.workspace.renderer.pid, pid);
+  assert.equal((await render("가", "..%2F..%2Fx.md")).statusCode, 400);
   await studio.close();
   await until(() => {
     try {
@@ -153,25 +143,36 @@ test("미리보기 서버를 시작하고, 끝날 때 직접 시작한 것만 �
     } catch {
       return true;
     }
-  }, "직접 시작한 서버가 남아 있습니다.");
+  }, "미리보기 프로세스가 남아 있습니다.");
 });
 
-test("남아 있는 dev.json을 믿지 않는다", async () => {
-  await mkdir(path.join(blog.root, ".astro"), { recursive: true });
-  await writeFile(path.join(blog.root, ".astro/dev.json"), JSON.stringify({ pid: process.pid, url: "http://127.0.0.1:1", startedAt: "2020-01-01" }));
+test("본문을 그리지 못한 이유를 알리고, 멈춘 명령은 다시 시작한다", async () => {
   await openAndTrust();
-  const { preview } = await until(async () => {
-    const state = await studio.state();
-    return state.preview.state === "running" ? state : null;
-  });
-  assert.notEqual(preview.url, "http://127.0.0.1:1");
+  const wrong = await render("해석 불가");
+  assert.deepEqual([wrong.statusCode, wrong.json<{ message: string }>().message], [422, "잘못된 문법입니다."]);
+  const crashed = await render("렌더러 종료");
+  assert.equal(crashed.statusCode, 502);
+  assert.match(crashed.json<{ message: string }>().message, /plugin crashed/);
+  assert.equal((await render("다시")).statusCode, 200);
+
+  await writeFile(path.join(blog.root, "render.mjs"), "setInterval(() => {}, 1000)");
+  const slow = new Renderer(await loadProject(blog.root), 300);
+  await assert.rejects(slow.render("jpa/one.md", "가"), /안에 끝나지 않았습니다/);
+  slow.close();
+  await assert.rejects(slow.render("jpa/one.md", "가"), /닫혔습니다/);
 });
 
-test("미리보기는 내 컴퓨터의 주소만 받는다", () => {
-  const file = (url: string) => parseDevFile(JSON.stringify({ pid: 1, url, startedAt: "2026-01-01" }));
-  assert.equal(file("http://localhost:4321/")?.url, "http://localhost:4321");
-  for (const bad of ["https://evil.example", "http://evil.example:4321", "javascript:alert(1)", "http://127.0.0.1.evil.example"]) assert.equal(file(bad), null, bad);
-  assert.equal(parseDevFile("{"), null);
+test("미리보기 명령이 없는 블로그는 업데이트를 권한다", async () => {
+  const file = path.join(blog.root, "studio.config.json");
+  const config = JSON.parse(await readFile(file, "utf8")) as { commands: { render?: string[] } };
+  const before = await loadProject(blog.root);
+  delete config.commands.render;
+  await writeFile(file, JSON.stringify(config));
+  assert.notEqual((await loadProject(blog.root)).fingerprint, before.fingerprint);
+  await openAndTrust();
+  const answer = await render("가");
+  assert.equal(answer.statusCode, 409);
+  assert.match(answer.json<{ message: string }>().message, /업데이트/);
 });
 
 test("약속과 다른 검사 결과는 오류로 알린다", async () => {
@@ -263,44 +264,4 @@ test("시리즈를 추가해도 기존 내용은 그대로다", async () => {
   for (const id of ["Bad", "a b", "-a", ""]) assert.equal((await add(id)).statusCode, 422, id);
   assert.equal((await add("ok", " ")).statusCode, 422);
   assert.equal(await readFile(file, "utf8"), after);
-});
-
-test("새 글의 화면이 열릴 때까지 기다리고, 계속 실패하면 오류 화면을 보여 준다", async () => {
-  let answer = 404;
-  const server = createServer((_request, response) => response.writeHead(answer).end());
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const preview = new Preview(await loadProject(blog.root), () => undefined);
-  preview.status = { state: "running", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
-  try {
-    setTimeout(() => (answer = 200), 300);
-    const started = Date.now();
-    assert.equal(await preview.ready("/blog/new/"), true);
-    assert.ok(Date.now() - started >= 250);
-    answer = 500;
-    assert.equal(await preview.ready("/blog/new/", { failing: 200 }), false);
-    server.close();
-    server.closeAllConnections();
-    assert.equal(await preview.ready("/blog/new/", { silent: 200 }), false);
-  } finally {
-    server.close();
-  }
-});
-
-test("개발 서버가 거절한 글과 항목을 읽는다", () => {
-  const content = path.resolve("blog/src/content/blog");
-  const output = `[content] Syncing content
-[InvalidContentEntryDataError] blog → z/web-was data does not match collection schema.
-
-  description: Too small: expected string to have >=1 characters
-  date**: **date: Required
-
-  Hint:
-    See https://docs.astro.build/ for more information.
-  Location:
-    ${path.join(content, "z", "Web-Was.md")}:0:0
-  Stack trace:
-    at getEntryData (x.js:83:22)`;
-  assert.deepEqual(findCause(output, content), { post: "z/Web-Was.md", fields: ["description", "date"] });
-  assert.equal(findCause(output, path.resolve("other")), null);
-  assert.equal(findCause("Error: port in use", content), null);
 });

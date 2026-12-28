@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, more, post, test, violations } from "./studio.ts";
+import { expect, more, openInfo, post, test, violations } from "./studio.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const editor = (page: Page) => page.getByRole("textbox", { name: "Markdown 원문" });
@@ -48,7 +48,8 @@ test("새 글 하나를 처음부터 끝까지 쓴다", async ({ desk: { page, b
 
   await editor(page).click();
   await page.keyboard.press("Control+End");
-  await page.keyboard.type("\n/call");
+  await expect(page.locator(".stage")).toHaveText("본문을 쓰면 여기에 보입니다.");
+  await page.keyboard.type("## 배경\n\n/call");
   await expect(suggestions(page)).toContainText("콜아웃 상자");
   await accept(page);
   await expect(suggestions(page).getByRole("option")).toHaveText(["NOTE", "TIP", "WARNING"]);
@@ -79,13 +80,11 @@ description: "N+1 문제를 줄인다"
 date: 2026-12-01
 category: "JPA"
 tags:
-  - JPA
   - Spring
 series: jpa-basics
 chapter: 1
 draft: true
 ---
-
 ## 배경
 
 > [!TIP] 먼저 볼 것
@@ -94,7 +93,7 @@ draft: true
 ![조인 \\[흐름\\]](fetch-join-배경.png)`;
   await expect.poll(() => readFile(blog.file("jpa/fetch-join.md"), "utf8")).toBe(expected);
   expect(await readFile(blog.file("jpa/fetch-join-배경.png"))).toEqual(Buffer.from(PNG, "base64"));
-  await expect(page.frameLocator("iframe").locator("main")).toContainText("먼저 볼 것");
+  await expect(page.locator(".stage")).toContainText("먼저 볼 것");
 });
 
 test("글 정보 폼은 고친 줄만 바꾸고, 해석할 수 없으면 잠근다", async ({ desk: { page, blog, open } }) => {
@@ -104,6 +103,7 @@ test("글 정보 폼은 고친 줄만 바꾸고, 해석할 수 없으면 잠근�
   await title.press("End");
   await title.pressSequentially(" 편집");
   await expect(title).toHaveValue("윈도우 글 편집");
+  await openInfo(page);
   await info(page).getByLabel("작성일").fill("2026-12-24");
   await expect.poll(() => readFile(blog.file("jpa/crlf.md"), "utf8")).toBe(before.replace('"윈도우 글"', '"윈도우 글 편집"').replace("2026-12-01", "2026-12-24"));
 
@@ -145,6 +145,7 @@ test("폼에서도 한글 조합 중에는 글을 바꾸지 않는다", async ({
 test("새 시리즈를 만들어 바로 쓴다", async ({ desk: { page, blog, open } }) => {
   await open("하나");
   await more(page, "글 정보 원문 보기");
+  await openInfo(page);
   await info(page).getByLabel("시리즈").selectOption({ label: "새 시리즈 만들기…" });
   const dialog = page.getByRole("dialog", { name: "새 시리즈" });
   await dialog.getByLabel("제목").fill("운영 기록: 배포");
