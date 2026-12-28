@@ -72,6 +72,14 @@ test("새 글을 PR로 발행하고 배포까지 확인한다", async () => {
   assert.ok((await leftovers()).some((name) => name.includes(".preview")));
   assert.equal(remote.git("worktree", "list").split("\n").length, 1);
   const preview = run.preview;
+  await until(async () => {
+    const folder = path.join(remote.blog.data, "publish");
+    const name = (await readdir(folder)).find((value) => /^\w{16}$/.test(value));
+    if (!name) return false;
+    const stored = await readFile(path.join(folder, name, "runs.json"), "utf8").catch(() => "");
+    assert.doesNotMatch(stored, /__studio_preview|"preview"/);
+    return stored.includes('"state": "review"');
+  });
   const { cookie } = await launchPreview(preview.url);
   const article = new URL("/blog/jpa/new/", preview.url);
   assert.equal((await fetch(article)).status, 401);
@@ -194,6 +202,28 @@ test("리뷰 중 Studio를 종료하면 미리보기 서버와 빌드가 제거�
   extra.push(next);
   assert.deepEqual(next.runs, []);
   assert.equal(remote.state().pulls.length, 0);
+});
+
+test("기존 PR 재검토의 승인 확인 중 종료하면 이전 커밋을 다시 밀지 않는다", async () => {
+  remote.change({ check: "failure" });
+  const first = await review();
+  await publisher.approve(first.id, first.commitMessage, first.preview!.id);
+  await reaches("failed", "validate");
+  const branch = remote.state().pulls[0]!.branch;
+  const pushed = remote.origin("rev-parse", branch);
+  await writeFile(remote.blog.file("jpa/new.md"), post("새 글", "수정 후 재확인", DRAFT));
+  const again = await review();
+  const approving = publisher.approve(again.id, again.commitMessage, again.preview!.id);
+  // approve reserves the check before any await; close aborts that work.
+  await publisher.close();
+  await approving;
+  const next = await createPublisher();
+  extra.push(next);
+  assert.deepEqual(next.runs[0]?.retry, ["prepare"]);
+  assert.equal(next.runs[0]?.state, "failed");
+  assert.equal(remote.origin("rev-parse", branch), pushed);
+  assert.equal(remote.state().pulls[0]?.merged, false);
+  assert.deepEqual(await leftovers(), []);
 });
 
 test("이미 발행한 글은 바뀐 파일만 올리고 쓰지 않는 이미지는 지운다", async () => {

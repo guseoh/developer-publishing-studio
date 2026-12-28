@@ -110,8 +110,10 @@ export class Publisher {
 
   /** Checks and builds exactly what would be published. Returns at once; progress arrives as events. */
   async prepare(post: string): Promise<PublishRun> {
+    if (this.#closed) throw new StudioError(409, "publishing", "Studio가 종료되고 있습니다.");
     if (!this.#project.publish) throw new StudioError(422, "publish-config", "이 블로그에는 발행 설정이 없습니다. 블로그를 최신 main으로 업데이트해 주세요.");
     const { source } = await this.#posts.read(post);
+    if (this.#closed) throw new StudioError(409, "publishing", "Studio가 종료되고 있습니다.");
     const { title } = readSummary(source, post);
     const existing = this.#stored.entries.find((entry) => entry.run.post === post);
     if (existing && ["running", "confirm", "waiting"].includes(existing.run.state)) throw new StudioError(409, "publishing", "이 글은 이미 발행하고 있습니다. 끝난 뒤에 다시 발행해 주세요.");
@@ -122,7 +124,9 @@ export class Publisher {
     const again = existing?.commit && !existing.merged ? existing : undefined;
     if (existing) this.#agreed.delete(existing.run.id);
     if (existing && !again) this.#drop(existing);
-    const entry: Entry = again ?? { run: { id: runId(post), post, title, step: "check", state: "running", files: [], commitMessage: "", notes: [] }, mainBranch: "", base: "", tree: "", blobs: [], local: [] };
+    let id = runId(post);
+    while (this.#stored.entries.some((candidate) => candidate.run.id === id)) id = runId(post, randomUUID().slice(0, 8));
+    const entry: Entry = again ?? { run: { id, post, title, step: "check", state: "running", files: [], commitMessage: "", notes: [] }, mainBranch: "", base: "", tree: "", blobs: [], local: [] };
     if (!again) this.#stored.entries.push(entry);
     delete entry.run.preview;
     this.#update(entry, { step: "check", state: "running", title, notes: [] });
@@ -136,6 +140,7 @@ export class Publisher {
 
   /** The person has seen the changes and agrees to publish them. */
   async approve(id: string, message: string, previewId: string): Promise<PublishRun> {
+    if (this.#closed) throw new StudioError(409, "publishing", "Studio가 종료되고 있습니다.");
     const entry = this.#entry(id);
     if (entry.run.state !== "review") throw new StudioError(409, "publishing", "지금은 발행할 수 없는 상태입니다.");
     if (!message.trim()) throw new StudioError(400, "message", "커밋 메시지를 입력해 주세요.");
@@ -145,7 +150,9 @@ export class Publisher {
     }
     // Reserve the run before any await, so two approvals cannot start a push.
     delete entry.run.preview;
-    this.#update(entry, { step: "push", state: "running", commitMessage: message.trim() });
+    // Do not persist a resumable push until its exact new commit exists.
+    // An interruption during these checks must require preparation again.
+    this.#update(entry, { step: "check", state: "running", commitMessage: message.trim() });
     await this.#start(entry, async (signal) => {
       try {
         await this.#removePreview(entry);
@@ -168,6 +175,7 @@ export class Publisher {
       }
       if (this.#closed) return;
       this.#agreed.add(id);
+      this.#update(entry, { step: "push", state: "running" });
       this.#drive(entry);
     });
     return entry.run;
@@ -807,9 +815,9 @@ function keep({ state, message, link, retry }: PublishRun): Pick<PublishRun, "st
   return { state, ...(message ? { message } : {}), ...(link ? { link } : {}), ...(retry ? { retry } : {}) };
 }
 
-function runId(post: string): string {
+function runId(post: string, salt = ""): string {
   const name = path.posix.basename(post, ".md").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "post";
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, "0");
-  return `${name}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${name}${salt ? "-" + salt : ""}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
