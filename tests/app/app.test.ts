@@ -16,13 +16,17 @@ const picture = (name: string) => {
   if (!process.env.STUDIO_PICTURES) return;
   powershell("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save($env:FILE)", { FILE: path.resolve(process.env.STUDIO_PICTURES, `${name}.png`) });
 };
-/** Presses keys the way a keyboard does. The window could keep some to itself, and SendKeys leaves out where a key is. */
+/**
+ * Presses keys the way a keyboard does. The window could keep some to itself, and
+ * SendKeys leaves out where a key is.
+ * Held for a moment: Ctrl let go at once is already up when the page gets the other key.
+ */
 const press = (pid: number, ...keys: number[]) => powershell(`
   Add-Type -Namespace Studio -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);'
   if (-not (New-Object -ComObject WScript.Shell).AppActivate(${pid})) { throw 'no window' }
   Start-Sleep -Milliseconds 300
   $keys = ${keys.join(", ")}
-  foreach ($key in $keys) { [Studio.Keys]::keybd_event($key, [Studio.Keys]::MapVirtualKey($key, 0), 0, [UIntPtr]::Zero) }
+  foreach ($key in $keys) { [Studio.Keys]::keybd_event($key, [Studio.Keys]::MapVirtualKey($key, 0), 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }
   [array]::Reverse($keys)
   foreach ($key in $keys) { [Studio.Keys]::keybd_event($key, [Studio.Keys]::MapVirtualKey($key, 0), 2, [UIntPtr]::Zero) }`);
 const [TAB, SHIFT, CTRL, ALT, ONE, W] = [0x09, 0x10, 0x11, 0x12, 0x31, 0x57];
