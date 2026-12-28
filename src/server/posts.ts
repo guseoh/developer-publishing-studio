@@ -37,6 +37,11 @@ export class PostStore {
     return { path: post, source: toEditorText(decode(bytes)), hash: hashBytes(bytes) };
   }
 
+  /** The real folder of an existing post, for files saved next to it. */
+  async directory(post: string): Promise<string> {
+    return path.dirname(await this.#resolve(post));
+  }
+
   async hash(post: string): Promise<string | null> {
     return readFile(path.join(this.#contentDir, post)).then(hashBytes, () => null);
   }
@@ -110,7 +115,7 @@ export function isPostName(name: string): boolean {
 }
 
 export function readSummary(source: string, file: string): Omit<PostSummary, "path"> {
-  const fallback = { title: path.posix.basename(file, ".md"), category: "", date: "", draft: false };
+  const fallback = { title: path.posix.basename(file, ".md"), category: "", date: "", draft: false, tags: [] };
   const yaml = toEditorText(source).match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
   if (!yaml) return fallback;
   let data: Record<string, unknown> = {};
@@ -125,6 +130,9 @@ export function readSummary(source: string, file: string): Omit<PostSummary, "pa
     title: text(data.title) || fallback.title,
     category: text(data.category),
     date: text(data.date),
-    draft: data.draft === true || data.draft === "true"
+    draft: data.draft === true || data.draft === "true",
+    tags: Array.isArray(data.tags) ? data.tags.map(text).filter(Boolean) : [],
+    ...(text(data.series) ? { series: text(data.series) } : {}),
+    ...(typeof data.chapter === "number" ? { chapter: data.chapter } : {})
   };
 }

@@ -2,19 +2,24 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Snapshot } from "../shared/types.ts";
 import { api } from "./api.ts";
 
-export function Dialog({ title, children, actions, onClose }: { title: string; children: ReactNode; actions: ReactNode; onClose: () => void }) {
+type DialogProps = { title: string; children: ReactNode; actions: ReactNode; onClose: () => void; /** Makes the content a form. */ onSubmit?: () => void };
+
+export function Dialog({ title, children, actions, onClose, onSubmit }: DialogProps) {
   const element = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     element.current?.showModal();
   }, []);
+  const content = <>{children}<footer>{actions}</footer></>;
   return (
-    <dialog ref={element} aria-labelledby="dialog-title" onCancel={(event) => {
+    <dialog ref={element} className={onSubmit ? "narrow" : undefined} aria-labelledby="dialog-title" onCancel={(event) => {
       event.preventDefault();
       onClose();
     }}>
       <h2 id="dialog-title">{title}</h2>
-      {children}
-      <footer>{actions}</footer>
+      {onSubmit ? <form onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}>{content}</form> : content}
     </dialog>
   );
 }

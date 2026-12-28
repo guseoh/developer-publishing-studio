@@ -24,7 +24,33 @@ if (process.env.BROKEN_CHECK) { console.error("boom"); process.exit(3); }
 console.log(JSON.stringify({ protocol: 1, posts, issues }));
 `;
 
-// Behaves like \`astro dev\`: records itself in .astro/dev.json and reloads pages on change.
+
+const string = { type: "string" };
+const date = { type: "string", format: "date-time" };
+const schema = {
+  type: "object",
+  required: ["title", "description", "date", "category"],
+  properties: {
+    title: string, description: string, date, updated: date, category: string, tags: { type: "array", items: string },
+    series: string, chapter: { type: "integer" }, cover: string, summary: { type: "array", items: string },
+    testedWith: { type: "object", additionalProperties: string }, draft: { type: "boolean" }, $schema: string
+  }
+};
+
+const newPost = `
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const [target, title, , category = "JPA"] = process.argv.slice(2);
+const file = "src/content/blog/" + target + ".md";
+const answer = (value, code) => { console.log(JSON.stringify(value)); process.exit(code); };
+if (!/^[a-z0-9-]+(\\/[a-z0-9-]+)+$/.test(target)) answer({ error: "경로가 올바르지 않습니다: " + target }, 1);
+if (existsSync(file)) answer({ error: "이미 있는 파일입니다: " + file }, 1);
+mkdirSync(path.dirname(file), { recursive: true });
+writeFileSync(file, "---\\ntitle: " + JSON.stringify(title) + '\\ndescription: "설명"\\ndate: 2026-12-01\\ncategory: ' + JSON.stringify(category) + "\\ntags:\\n  - JPA\\ndraft: true\\n---\\n\\n## 배경\\n");
+answer({ path: target + ".md", category }, 0);
+`;
+
+// Behaves like `astro dev`: records itself in .astro/dev.json and reloads pages on change.
 const astro = `
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -52,11 +78,20 @@ export async function createBlog(posts: Record<string, string | Uint8Array> = {}
     "studio.config.json": JSON.stringify({
       protocol: 1,
       contentDir: "src/content/blog",
+      snippets: "snippets.json", schema: ".astro/blog.schema.json", series: "src/data/series.json", tags: "src/data/tags.json",
       commands: { check: ["node", "check.mjs"], format: ["node", "format.mjs"], newPost: ["node", "new.mjs"] }
     }),
     "check.mjs": check,
     "format.mjs": `let s="";for await(const c of process.stdin)s+=c;process.stdout.write(s.replace(/\\n{3,}/g,"\\n\\n"));`,
-    "new.mjs": "",
+    "new.mjs": newPost,
+    "snippets.json": `{
+  // VS Code allows comments here
+  "Callout": { "prefix": "callout", "body": ["> [!\${1|NOTE,TIP,WARNING|}] \${2:제목}", "> \${0}"], "description": "콜아웃 상자" },
+  "Java fence": { "prefix": "java", "body": ["\`\`\`java", "\${0}", "\`\`\`"], },
+}`,
+    ".astro/blog.schema.json": JSON.stringify(schema),
+    "src/data/series.json": `[\n  {\n    "id": "jpa-basics",\n    "title": "JPA 기초",\n    "description": "설명",\n    "order": 10,\n    "status": "ongoing",\n    "featured": true\n  }\n]\n`,
+    "src/data/tags.json": JSON.stringify([{ slug: "spring", name: "Spring", aliases: ["스프링"] }]),
     "node_modules/astro/package.json": JSON.stringify({ name: "astro", type: "module", bin: { astro: "./bin.mjs" } }),
     "node_modules/astro/bin.mjs": astro,
     "src/content/blog/_template.md": post("틀"),
