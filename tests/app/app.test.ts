@@ -69,6 +69,19 @@ test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, t
     const tab = () => page.locator(".tab-open[aria-current=page]").textContent();
     await until(async () => (await tab()) === "둘", "탭이 열리지 않았습니다.");
     await page.getByRole("textbox", { name: "Markdown 원문" }).click();
+    await page.evaluate(() => {
+      const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+      addEventListener("keydown", (event) => {
+        const entry = `[${event.key}|${event.code}|c${Number(event.ctrlKey)}s${Number(event.shiftKey)}a${Number(event.altKey)}`;
+        setTimeout(() => seen.push(`${entry}|prevented=${event.defaultPrevented}]`));
+      }, true);
+    });
+    const [A] = [0x41];
+    for (const value of [[A], [ALT, ONE], [ALT, ONE], [CTRL, TAB], [CTRL, SHIFT, TAB], [CTRL, W]]) {
+      press(app.child.pid!, ...value!);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      console.log("PROBE", value, await page.evaluate(() => `${(window as unknown as { seen: string[] }).seen.splice(0).join(" ")} tabs=${[...document.querySelectorAll(".tab")].map((tab) => tab.textContent + (tab.getAttribute("data-current") === "true" ? "*" : "")).join(",")} list=${Boolean(document.querySelector(".posts"))} notice=${document.querySelector(".notice")?.textContent}`));
+    }
     press(app.child.pid!, CTRL, TAB);
     await until(async () => (await tab()) === "하나", "Ctrl+Tab이 탭을 옮기지 않았습니다.");
     press(app.child.pid!, CTRL, SHIFT, TAB);
