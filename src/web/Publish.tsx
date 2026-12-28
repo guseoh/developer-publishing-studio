@@ -51,7 +51,7 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
     return () => {
       current = false;
     };
-  }, [run.id, reviewing]);
+  }, [run.id, reviewing, run.preview?.id]);
 
   const send = (request: Promise<unknown>, after?: () => void) => {
     setBusy(true);
@@ -68,7 +68,9 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
   const actions = {
     running: early ? [close, <button key="stop" disabled={busy} onClick={discard}>그만두기</button>] : [close],
     review: [
-      <button key="go" className="primary" disabled={busy || !message.trim()} onClick={() => send(api.approvePublish(run.id, message))}>발행하기</button>,
+      <button key="go" className="primary" disabled={busy || !message.trim() || !run.preview} onClick={() => {
+        if (run.preview) send(api.approvePublish(run.id, message, run.preview.id));
+      }}>발행하기</button>,
       <button key="stop" disabled={busy} onClick={discard}>그만두기</button>
     ],
     confirm: [<button key="go" className="primary" disabled={busy} onClick={() => send(api.resumePublish(run.id))}>병합하고 배포하기</button>, close],
@@ -102,6 +104,11 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
         {!reviewing && run.state !== "done" && <Steps run={run} />}
         {run.notes.map((note) => <p key={note} className="hint">{note}</p>)}
         {reviewing && <>
+          {run.preview && <div className="publish-preview">
+            <a className="strong" href={run.preview.url} target="_blank" rel="noreferrer noopener">실제 페이지 미리보기</a>
+            <p className="hint">이 컴퓨터에서만 30분 동안 열립니다. 브라우저에서 화면 크기와 테마를 바꿔 확인할 수 있습니다. 외부 댓글·분석·이미지 요청은 차단됩니다.</p>
+            <p className="hint">확인한 변경: <code>{run.preview.tree.slice(0, 12)}</code> · 승인 또는 취소하면 미리보기가 종료됩니다.</p>
+          </div>}
           <label>커밋 메시지<textarea rows={message.includes("\n") ? 3 : 1} value={message} onChange={(event) => setMessage(event.target.value)} /></label>
           <Files run={run} />
           {run.manual && <p className="publish-message">{run.manual} 브랜치까지만 올리고, PR 만들기와 병합은 GitHub에서 직접 합니다.</p>}
