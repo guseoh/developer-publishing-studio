@@ -64,6 +64,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   /** Shows the front matter as text below the form too. */
   const [showSource, setShowSource] = useState(false);
   const [quoteKey, setQuoteKey] = useStored<boolean>("studio.quoteKey", true);
+  const [hideMarks, setHideMarks] = useStored<boolean>("studio.hideMarks", true);
   const [library, setLibrary] = useState(NO_LIBRARY);
   /** Images waiting for a name and a description, one dialog at a time. */
   const [images, setImages] = useState<{ file: File; line: number }[]>([]);
@@ -238,6 +239,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   }, [mine, save.kind]);
   const editable = useMemo(() => current !== null && isEditable(text, library), [current, text, library]);
   useLayoutEffect(() => editor.current?.hideInfo(editable && !showSource), [current, editable, showSource]);
+  useLayoutEffect(() => editor.current?.hideMarks(hideMarks), [current, hideMarks]);
   useEffect(() => {
     if (current && pendingLine.current) latest.current.goTo(pendingLine.current);
     pendingLine.current = null;
@@ -426,6 +428,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
                   { label: "저장 기록", run: () => setDialog("history") },
                   { label: "이미지 관리", run: () => openTool("images", current) },
                   { label: "외부 링크 확인", run: () => openTool("links", current) },
+                  { label: hideMarks ? "Markdown 기호 모두 보기" : "Markdown 기호 숨기기", run: () => setHideMarks(!hideMarks) },
                   { label: showSource ? "글 정보 원문 숨기기" : "글 정보 원문 보기", run: () => setShowSource(!showSource) },
                   { label: "단축키", run: () => setDialog("shortcuts") }
                 ]} />
