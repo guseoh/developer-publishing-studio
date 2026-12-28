@@ -1,4 +1,4 @@
-import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, historyField, indentLess, indentMore } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { yamlFrontmatter } from "@codemirror/lang-yaml";
@@ -106,6 +106,18 @@ export const baseExtensions: Extension = [
   syntaxHighlighting(highlight), blogSyntaxPlugin, theme, EditorView.lineWrapping, textNumbers, phrases
 ];
 
+/** What a post needs to be shown again the way it was left. */
+export type Left = {
+  /** The text, the selection and the undo history. */
+  state: unknown;
+  /** How far the sheet was scrolled, for as long as the form above the text shows. */
+  scrollTop: number;
+  /** The first line on screen and how many pixels of it were out of sight. */
+  top: { pos: number; hidden: number } | null;
+};
+
+const KEPT = { history: historyField };
+
 type Hooks = {
   onEdit: (text: string) => void;
   onLine: (line: number) => void;
@@ -151,45 +163,60 @@ export class MarkdownEditor {
   readonly #marks = new Compartment();
   #minimap: Minimap | null = null;
 
-  /** `sheet` is the element that scrolls. */
-  constructor(sheet: HTMLElement, parent: HTMLElement, source: string, { onEdit, onLine, onFiles, suggestions }: Hooks) {
+  /** `sheet` is the element that scrolls. With `left`, goes on where the post was left. */
+  constructor(sheet: HTMLElement, parent: HTMLElement, source: string, left: Left | undefined, { onEdit, onLine, onFiles, suggestions }: Hooks) {
     this.#sheet = sheet;
+    const extensions = [
+      baseExtensions, onSheet, hiddenInfo, this.#marks.of([]), history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
+      highlightSelectionMatches(), search({ top: true }), lintGutter(), indentUnit.of("  "), assist(suggestions),
+      Prec.highest(keymap.of([{ key: "Enter", run: endQuote }])),
+      keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, { key: "Tab", run: indentItem, shift: indentLess }]),
+      EditorView.domEventHandlers({
+        paste: (event) => {
+          const files = [...(event.clipboardData?.files ?? [])];
+          // Text copied from an office program also carries a picture of itself.
+          if (!files.length || event.clipboardData?.getData("text/plain")) return false;
+          onFiles(files);
+          return true;
+        },
+        drop: (event, view) => {
+          const files = [...(event.dataTransfer?.files ?? [])];
+          if (!files.length) return false;
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+          if (pos !== null) view.dispatch({ selection: { anchor: pos } });
+          onFiles(files);
+          return true;
+        }
+      }),
+      EditorView.contentAttributes.of({ "aria-label": "Markdown 원문", spellcheck: "false", tabindex: "0" }),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged && !update.transactions.some((entry) => entry.annotation(fromDisk))) onEdit(update.state.doc.toString());
+        if (update.docChanged) this.#minimap?.refresh();
+        else if (update.geometryChanged) this.#minimap?.redraw();
+        if (update.docChanged || update.selectionSet) onLine(update.state.doc.lineAt(update.state.selection.main.head).number);
+      })
+    ];
     this.view = new EditorView({
       parent,
-      state: EditorState.create({
-        doc: source,
-        extensions: [
-          baseExtensions, onSheet, hiddenInfo, this.#marks.of([]), history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
-          highlightSelectionMatches(), search({ top: true }), lintGutter(), indentUnit.of("  "), assist(suggestions),
-          Prec.highest(keymap.of([{ key: "Enter", run: endQuote }])),
-          keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, { key: "Tab", run: indentItem, shift: indentLess }]),
-          EditorView.domEventHandlers({
-            paste: (event) => {
-              const files = [...(event.clipboardData?.files ?? [])];
-              // Text copied from an office program also carries a picture of itself.
-              if (!files.length || event.clipboardData?.getData("text/plain")) return false;
-              onFiles(files);
-              return true;
-            },
-            drop: (event, view) => {
-              const files = [...(event.dataTransfer?.files ?? [])];
-              if (!files.length) return false;
-              const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-              if (pos !== null) view.dispatch({ selection: { anchor: pos } });
-              onFiles(files);
-              return true;
-            }
-          }),
-          EditorView.contentAttributes.of({ "aria-label": "Markdown 원문", spellcheck: "false", tabindex: "0" }),
-          EditorView.updateListener.of((update) => {
-            if (update.docChanged && !update.transactions.some((entry) => entry.annotation(fromDisk))) onEdit(update.state.doc.toString());
-            if (update.docChanged) this.#minimap?.refresh();
-            else if (update.geometryChanged) this.#minimap?.redraw();
-            if (update.docChanged || update.selectionSet) onLine(update.state.doc.lineAt(update.state.selection.main.head).number);
-          })
-        ]
-      })
+      state: left ? EditorState.fromJSON(left.state, { extensions }, KEPT) : EditorState.create({ doc: source, extensions })
     });
+    // The file may have changed while the post was not open.
+    this.replace(source);
+  }
+
+  leave(): Left {
+    const { view } = this;
+    const { scrollTop } = this.#sheet;
+    const { top } = this.#sheet.getBoundingClientRect();
+    const pos = view.documentTop < top ? view.lineBlockAtHeight(top - view.documentTop).from : null;
+    const place = pos === null ? null : view.coordsAtPos(pos);
+    return { state: view.state.toJSON(KEPT), scrollTop, top: pos !== null && place ? { pos, hidden: top - place.top } : null };
+  }
+
+  /** Scrolls to where the post was left. */
+  scrollBack({ scrollTop, top }: Left): void {
+    if (top) this.view.dispatch({ effects: EditorView.scrollIntoView(Math.min(top.pos, this.view.state.doc.length), { y: "start", yMargin: -top.hidden }) });
+    else this.#sheet.scrollTop = scrollTop;
   }
 
   get composing(): boolean {

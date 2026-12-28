@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import type { Heading } from "./headings.ts";
+import { ConflictError } from "./document-session.ts";
 import { MarkdownView } from "./markdown-view.ts";
 
 type Props = {
@@ -53,7 +54,8 @@ export function PreviewPane({ post, text, online, headings, sheet, topLine, onHe
           if (view.current?.show(next.post, html)) view.current.scrollToLine(latest.current.topLine());
           setProblem("");
         } catch (error) {
-          setProblem((error as Error).message);
+          // The editor already says that the file is gone.
+          setProblem(error instanceof ConflictError ? "" : (error as Error).message);
         }
       }
       current.busy = false;
