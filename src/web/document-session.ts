@@ -45,6 +45,7 @@ export class DocumentSession {
   #saved: string;
   #base: string | null;
   #state: SaveState = { kind: "saved" };
+  savedAt: Date | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #saving: Promise<boolean> | undefined;
   #recheck = false;
@@ -183,6 +184,7 @@ export class DocumentSession {
       this.#set({ kind: "saving" });
       try {
         const saved = await this.#api.save(this.path, sent, this.#base);
+        this.savedAt = new Date();
         this.#base = saved.hash;
         this.#saved = sent;
       } catch (error) {

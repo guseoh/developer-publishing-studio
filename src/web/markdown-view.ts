@@ -2,6 +2,7 @@ import { imageUrl } from "./api.ts";
 import css from "./preview.css?inline";
 
 type Block = { line: number; key: string; node: ChildNode };
+type ReadingPosition = { block: Block; offset: number };
 
 const LINE = /^line:(\d+)$/;
 
@@ -18,15 +19,24 @@ export class MarkdownView {
   #blocks: Block[] = [];
 
   /** `onLink` gets addresses that lead away from this post. */
-  constructor(scroller: HTMLElement, host: HTMLElement, onLink: (href: string) => void) {
+  constructor(scroller: HTMLElement, host: HTMLElement, onLink: (href: string) => void, onImage: (image: HTMLImageElement) => void) {
     this.#scroller = scroller;
     this.#root = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = css;
     this.#root.append(style, this.#body);
+    this.#root.addEventListener("keydown", (event) => {
+      if (event instanceof KeyboardEvent && event.target instanceof HTMLImageElement && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        onImage(event.target);
+      }
+    });
     this.#root.addEventListener("click", (event) => {
       const link = (event.target as Element).closest("a[href]");
-      if (!link) return;
+      if (!link) {
+        if (event.target instanceof HTMLImageElement) onImage(event.target);
+        return;
+      }
       event.preventDefault();
       const href = link.getAttribute("href")!;
       if (href.startsWith("#")) this.#root.getElementById(decode(href.slice(1)))?.scrollIntoView();
@@ -35,8 +45,9 @@ export class MarkdownView {
   }
 
   /** Returns whether this is another post than before. */
-  show(post: string, html: string): boolean {
+  show(post: string, html: string, follow: boolean): boolean {
     const moved = post !== this.#post;
+    const position = !moved && !follow ? this.position() : null;
     this.#post = post;
     const next = this.#parse(html);
     const old = moved ? [] : this.#blocks;
@@ -64,8 +75,41 @@ export class MarkdownView {
     for (const { node } of changed) this.#body.insertBefore(node, following);
     for (const { node } of removed) node.remove();
     this.#blocks = next;
-    if (!moved) this.#reveal(changed[0]?.node);
+    if (position) this.restore(position);
+    else if (!moved && follow) this.#reveal(changed[0]?.node);
     return moved;
+  }
+
+  /** Keep the same paragraph in view when earlier blocks change height. */
+  position(): ReadingPosition | null {
+    const top = this.#scroller.getBoundingClientRect().top;
+    for (const block of this.#blocks) {
+      if (!(block.node instanceof Element)) continue;
+      const rect = block.node.getBoundingClientRect();
+      if (rect.bottom > top) return { block, offset: rect.top - top };
+    }
+    return null;
+  }
+
+  restore(position: ReadingPosition | null): void {
+    if (!position) return;
+    const { block, offset } = position;
+    const target = this.#blocks.find((entry) => entry.node === block.node)
+      ?? this.#blocks.find((entry) => entry.key === block.key)
+      ?? this.#blocks.find((entry) => entry.line >= block.line);
+    if (!(target?.node instanceof Element)) return;
+    this.#scroller.scrollTop += target.node.getBoundingClientRect().top - this.#scroller.getBoundingClientRect().top - offset;
+  }
+
+  currentHeading(): number | undefined {
+    const top = this.#scroller.getBoundingClientRect().top + 32;
+    let current: number | undefined;
+    for (const { line, node } of this.#blocks) {
+      if (!(node instanceof HTMLHeadingElement)) continue;
+      if (node.getBoundingClientRect().top > top) break;
+      current = line;
+    }
+    return current;
   }
 
   /** Scrolls to where a source line is. A fraction is a place inside the line's block. */
@@ -110,6 +154,11 @@ export class MarkdownView {
     for (const image of template.content.querySelectorAll("img")) {
       const file = resolveImage(this.#post, image.getAttribute("src") ?? "");
       if (file) image.setAttribute("src", imageUrl(file));
+      if (!image.closest("a")) {
+        image.tabIndex = 0;
+        image.setAttribute("role", "button");
+        image.setAttribute("aria-label", image.alt ? `${image.alt} 확대` : "이미지 확대");
+      }
     }
     let line = 1;
     return [...template.content.childNodes].flatMap((node): Block[] => {

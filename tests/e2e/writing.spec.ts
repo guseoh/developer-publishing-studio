@@ -63,7 +63,7 @@ test("한글 조합이 끝나기 전에는 저장하지 않는다", async ({ des
 test("문제를 누르면 그 줄로 가고, 고치면 사라진다", async ({ desk: { page, blog, open, type } }) => {
   await open("하나");
   await type("[[없는 글]]");
-  await page.getByRole("button", { name: "문제 1" }).click();
+  await page.getByRole("button", { name: "발행 막힘 1" }).click();
   const problem = page.getByRole("region", { name: "문제 목록" }).getByRole("button", { name: /연결할 수 없는 링크/ });
   await expect(problem).toContainText("발행 막힘");
   await expect(problem).toContainText("5줄");
@@ -76,13 +76,48 @@ test("문제를 누르면 그 줄로 가고, 고치면 사라진다", async ({ d
   expect(await readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${post("하나")}고친 문장`);
 });
 
+test("독립 미리보기는 목차 이동과 본문 수정, 확대 후에도 읽던 문단을 유지한다", async ({ desk: { page, blog, open, type } }) => {
+  await writeFile(blog.file("jpa/one.md"), post("하나", "# 시작\n\n" + "첫 문단\n\n".repeat(40) + "## 중간\n\n" + "다음 문단\n\n".repeat(40)));
+  await open("하나");
+  const stage = page.locator(".stage");
+  const sync = page.getByRole("button", { name: "스크롤 연동" });
+  const heading = stage.getByRole("heading", { name: "중간" });
+  await expect(heading).toBeAttached();
+  await sync.click();
+  await page.getByRole("button", { name: "목차" }).click();
+  await page.getByRole("menuitem", { name: "중간" }).click();
+  await expect(heading).toBeInViewport();
+  await page.getByRole("button", { name: "목차" }).click();
+  await expect(page.getByRole("menuitem", { name: "중간" })).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Escape");
+  await type("추가한 문장");
+  await expect(stage).toContainText("추가한 문장");
+  await expect(heading).toBeInViewport();
+  await page.getByRole("button", { name: "미리보기 확대" }).click();
+  await expect(page.getByRole("region", { name: "편집" })).toBeHidden();
+  await page.getByRole("button", { name: "모바일 본문 폭" }).click();
+  await expect(stage.locator("article")).toHaveCSS("width", "390px");
+  await page.getByRole("button", { name: "코드 줄바꿈" }).click();
+  await expect(heading).toBeInViewport();
+  await page.getByRole("button", { name: "분할 복귀" }).click();
+  await expect(heading).toBeInViewport();
+  await sync.click();
+  await expect(stage.getByText("추가한 문장")).toBeInViewport();
+  await page.getByRole("button", { name: "미리보기 닫기" }).click();
+  await expect(stage).toHaveCount(0);
+});
+
 test("미리보기는 저장을 기다리지 않고, 바뀐 곳만 다시 그린다", async ({ desk: { page, blog, open, type } }) => {
   await writeFile(blog.file("jpa/one.md"), post("하나", `첫 문단\n\n+++접힌 내용\n\n${"긴 글\n\n".repeat(60)}![그림](a.png)`));
   await writeFile(blog.file("jpa/a.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
   await open("하나");
   const stage = page.locator(".stage");
   await stage.getByText("상자").click();
-  await expect.poll(() => stage.getByRole("img", { name: "그림" }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+  const picture = stage.getByRole("button", { name: "그림 확대" });
+  await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+  await picture.click();
+  await expect(page.getByRole("dialog", { name: "그림" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await stage.getByText("첫 문단").evaluate((element) => element.setAttribute("data-same", ""));
 
   await type("[둘](/blog/security/two/) [밖](https://example.com/) 끝 문장");
@@ -232,7 +267,7 @@ test("Studio가 꺼져도 쓰던 내용은 화면에 남는다", async ({ desk: 
   await open("하나");
   await studio.stop();
   await type("아직 저장되지 않은 문장");
-  await expect(page.locator(".status-save")).toHaveText("저장하지 못함");
+  await expect(page.locator(".status-save")).toHaveText("저장 실패");
   await expect(page.getByText("내용은 화면에 남아 있으며")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Markdown 원문" })).toContainText("아직 저장되지 않은 문장");
 });
@@ -250,7 +285,7 @@ test("목록을 검색하고 초안만 볼 수 있다", async ({ desk: { page } 
 test("늦게 도착한 옛 상태가 새 소식을 덮어쓰지 않는다", async ({ desk }) => {
   const { page, blog, open } = desk;
   await open("하나");
-  await expect(page.getByRole("button", { name: "문제 0" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "문제 없음" })).toBeVisible();
   let answered = false;
   let deliver = () => {};
   const held = new Promise<void>((resolve) => (deliver = resolve));
@@ -267,12 +302,12 @@ test("늦게 도착한 옛 상태가 새 소식을 덮어쓰지 않는다", asyn
   await page.reload();
   await expect.poll(() => answered).toBe(true);
   await writeFile(blog.file("jpa/one.md"), post("하나", "[[없는 글]]"));
-  await expect(page.getByRole("button", { name: "문제 1" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "발행 막힘 1" })).toBeVisible();
   const late = page.waitForResponse("**/api/state");
   deliver();
   await (await late).finished();
   await page.waitForTimeout(200);
-  await expect(page.getByRole("button", { name: "문제 1" })).toBeVisible({ timeout: 1000 });
+  await expect(page.getByRole("button", { name: "발행 막힘 1" })).toBeVisible({ timeout: 1000 });
 });
 
 test("글 목록을 접으면 다시 열어도 접혀 있다", async ({ desk: { page, open } }) => {
@@ -336,6 +371,9 @@ test("줄 번호는 본문부터 세고, 미니맵으로 글의 다른 곳에 �
 
   const map = page.locator(".minimap");
   const sheet = page.locator(".sheet");
+  await expect(map).toBeHidden();
+  await more(page, "미니맵 보기");
+  await expect(map).toBeVisible();
   const box = (await map.boundingBox())!;
   const top = () => sheet.evaluate((element) => element.scrollTop);
   await page.mouse.move(box.x + 50, box.y + box.height - 40);
@@ -354,15 +392,135 @@ test("줄 번호는 본문부터 세고, 미니맵으로 글의 다른 곳에 �
   await more(page, "미니맵 보기");
   await expect(map).toBeVisible();
   // Too narrow for both: the text wins.
-  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.setViewportSize({ width: 760, height: 900 });
   await expect(map).toBeHidden();
 });
 
-test("어두운 화면은 검은 바탕에 흰 글씨이고 읽기 쉽다", async ({ desk: { page, open } }) => {
+test("작업 영역에 맞춰 분할 방향을 바꾸고 방향별 비율을 복원한다", async ({ desk: { page, open } }) => {
+  await open("하나");
+  const seam = page.locator(".desk").getByRole("separator");
+  const ratio = (value: number) => expect(seam).toHaveAttribute("aria-valuenow", String(value));
+  await expect(seam).toHaveAttribute("aria-orientation", "vertical");
+  await seam.press("Shift+ArrowRight");
+  await ratio(60);
+  await page.setViewportSize({ width: 960, height: 900 });
+  await expect(seam).toHaveAttribute("aria-orientation", "horizontal");
+  await seam.press("ArrowDown");
+  await ratio(52);
+  const box = (await seam.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const desk = (await page.locator(".desk").boundingBox())!;
+  const targetY = y + (desk.height - box.height) * 0.1;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, targetY);
+  await ratio(62);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await ratio(52);
+  // Escape restores the divider, but the pointer is still over the preview.
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, targetY);
+  await page.mouse.up();
+  await ratio(62);
+  await page.reload();
+  await ratio(62);
+  await page.keyboard.press("Alt+1");
+  await expect(seam).toHaveAttribute("aria-orientation", "vertical");
+  await ratio(60);
+  await seam.dblclick();
+  await ratio(50);
+  await page.keyboard.press("Alt+1");
+  await ratio(62);
+  await page.keyboard.press("Alt+2");
+  await expect(seam).toHaveCount(0);
+  await page.keyboard.press("Alt+2");
+  await ratio(62);
+  await page.setViewportSize({ width: 720, height: 420 });
+  await seam.press("ArrowUp");
+  await ratio(60);
+});
+
+test("집중 모드에서 줄바꿈이 달라져도 읽던 문단과 복귀 위치를 유지한다", async ({ desk: { page, blog, open } }) => {
+  const body = Array.from({ length: 80 }, (_, i) => `문단 ${i} ` + "긴 문단의 읽기 위치를 확인합니다. ".repeat(6)).join("\n\n");
+  await writeFile(blog.file("jpa/one.md"), post("하나", body));
+  await open("하나");
+  const sheet = page.locator(".sheet");
+  const top = () => sheet.evaluate((el) => {
+    const edge = el.getBoundingClientRect().top;
+    const line = [...el.querySelectorAll(".cm-line")].find((item) => item.getBoundingClientRect().bottom > edge)!;
+    return { text: line.textContent, offset: Math.round(line.getBoundingClientRect().top - edge) };
+  });
+  await sheet.evaluate((el) => { el.scrollTop = 2300; });
+  await expect.poll(async () => (await top()).text).toMatch(/문단/);
+  const before = await top();
+  await page.keyboard.press("Alt+3");
+  await expect.poll(async () => (await top()).text).toBe(before.text);
+  await page.getByRole("button", { name: /집중 모드 종료/ }).click();
+  await expect.poll(top).toEqual(before);
+});
+
+test("사이드바 너비를 기억하고 집중 모드에서 편집 화면을 복원한다", async ({ desk: { page, open, type } }) => {
+  await open("하나");
+  const sidebar = page.getByRole("separator", { name: "글 목록 너비" });
+  const split = page.locator(".desk .seam");
+  const box = (await sidebar.boundingBox())!;
+  await page.mouse.move(box.x + 6, 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 106, 300);
+  await page.mouse.up();
+  await expect(sidebar).toHaveAttribute("aria-valuenow", "368");
+  await page.reload();
+  await expect(sidebar).toHaveAttribute("aria-valuenow", "368");
+  await split.press("Shift+ArrowRight");
+  await more(page, "미니맵 보기");
+  await type("집중 모드");
+  await page.keyboard.press("Alt+3");
+  await expect(page.locator(".posts, .tabs, .preview, .minimap").filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator(".status-save")).toBeVisible();
+  await expect(page.locator(".status-letters")).toBeVisible();
+  await page.keyboard.type("에서 입력");
+  await page.getByRole("button", { name: /집중 모드 종료/ }).click();
+  await expect(page.locator(".sheet .cm-content")).toContainText("집중 모드에서 입력");
+  await expect(sidebar).toHaveAttribute("aria-valuenow", "368");
+  await expect(split).toHaveAttribute("aria-valuenow", "60");
+  await expect(page.locator(".minimap")).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".sheet .cm-content")).not.toContainText("에서 입력");
+  await sidebar.dblclick();
+  await expect(sidebar).toHaveAttribute("aria-valuenow", "268");
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await sidebar.press("Shift+ArrowRight");
+  await sidebar.press("Shift+ArrowRight");
+  await expect(split).toHaveAttribute("aria-orientation", "horizontal");
+});
+
+test("자동 미니맵은 편집 공간을 따르고 현재 글을 목록에서 다시 찾는다", async ({ desk: { page, open } }) => {
+  await open("하나");
+  const map = page.locator(".minimap");
+  await expect(map).toBeHidden();
+  await page.keyboard.press("Alt+2");
+  await expect(map).toBeVisible();
+  await page.keyboard.press("Alt+2");
+  await expect(map).toBeHidden();
+  await page.getByLabel("글 검색").fill("둘");
+  await page.getByRole("button", { name: "현재 글 찾기" }).click();
+  await expect(page.locator(".post[aria-current]")).toBeFocused();
+  await expect(page.getByLabel("글 검색")).toHaveValue("");
+});
+
+test("어두운 화면에서 본문과 탐색 영역, 현재 글을 구분할 수 있다", async ({ desk: { page, open } }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await open("하나");
+  await page.mouse.move(0, 0);
   const colors = (selector: string) => page.locator(selector).first().evaluate((element) => getComputedStyle(element).color);
-  await expect.poll(() => colors(".sheet .cm-line >> text=본문입니다")).toBe("rgb(232, 232, 232)");
-  await expect.poll(() => colors(".stage article p")).toBe("rgb(232, 232, 232)");
+  await expect.poll(() => colors(".sheet .cm-line >> text=본문입니다")).toBe("rgb(230, 233, 239)");
+  await expect.poll(() => colors(".stage article p")).toBe("rgb(230, 233, 239)");
+  await expect(page.locator(".posts")).toHaveCSS("background-color", "rgb(28, 32, 38)");
+  await expect(page.locator(".post[aria-current]")).toHaveCSS("background-color", "rgb(32, 59, 68)");
+  await expect(page.locator(".tabs")).toHaveCSS("background-color", "rgb(37, 42, 50)");
+  await expect(page.locator('.tab[data-current="true"]')).toHaveCSS("background-color", "rgb(21, 23, 26)");
   expect(await violations(page)).toEqual([]);
 });

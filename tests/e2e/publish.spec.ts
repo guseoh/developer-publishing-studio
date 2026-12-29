@@ -1,7 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, post, test } from "./studio.ts";
+import { expect as baseExpect, post, test } from "./studio.ts";
 
+// Windows starts several Git and mock gh processes for each publish cycle.
+const windows = process.platform === "win32";
+const expect = windows ? baseExpect.configure({ timeout: 30_000 }) : baseExpect;
+if (windows) test.describe.configure({ timeout: 120_000 });
 test.use({ onGitHub: true });
 
 test("초안 하나를 Studio만으로 발행한다", async ({ desk, remote }) => {
@@ -55,17 +59,36 @@ test("초안 하나를 Studio만으로 발행한다", async ({ desk, remote }) =
   expect(await readFile(blog.file("security/two.md"), "utf8")).toContain("발행할 문장");
 });
 
+test("주의 항목은 발행 검토 화면에 표시한다", async ({ desk: { page, open, type } }) => {
+  await open("둘");
+  await type("\n\n#### 소제목");
+  await expect(page.locator(".problems-button")).toHaveText("주의 1");
+  await page.getByRole("button", { name: "발행", exact: true }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.locator(".publish-issues")).toContainText("주의");
+  await expect(sheet.getByRole("button", { name: "발행하기" })).toBeEnabled();
+  await sheet.locator(".publish-issues button").click();
+  await expect(page.locator(".cm-activeLine")).toContainText("소제목");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await page.keyboard.type("수정한 제목");
+  await page.getByRole("button", { name: "발행", exact: true }).click();
+  await expect(sheet.locator(".comparison")).toContainText("수정한 제목");
+  await expect(sheet.locator(".publish-issues")).toHaveCount(0);
+  await sheet.getByRole("button", { name: "그만두기" }).click();
+});
+
 test("발행을 막는 문제를 누르면 그 줄로 가고, 고치면 다시 확인한다", async ({ desk }) => {
   const { page, open, type } = desk;
   await open("둘");
   await type("[[없는 글]] ");
   await page.getByRole("button", { name: "발행", exact: true }).click();
   const sheet = page.getByRole("dialog");
-  await expect(sheet.getByRole("alert")).toContainText("고쳐야 발행할 수 있는 문제");
-  await sheet.getByRole("button", { name: /연결할 수 없는 링크/ }).click();
-  await expect(sheet).toHaveCount(0);
+  const problems = page.getByRole("region", { name: "문제 목록" });
+  await expect(problems).toBeVisible();
+  await problems.getByRole("button", { name: /연결할 수 없는 링크/ }).click();
   await expect(page.locator(".cm-activeLine")).toContainText("[[없는 글]]");
-  await expect(page.getByRole("button", { name: "발행 멈춤" })).toBeVisible();
+  await expect(page.locator(".problems-button")).toHaveText("발행 막힘 1");
 
   await page.keyboard.press("Home");
   await page.keyboard.press("Shift+End");

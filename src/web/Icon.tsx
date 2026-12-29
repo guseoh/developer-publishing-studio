@@ -10,6 +10,14 @@ const PATHS = {
   unfold: "M5 5.500l3-3 3 3M5 10.500l3 3 3-3",
   chevron: "M5 6.500l3 3 3-3",
   close: "M4 4l8 8M12 4l-8 8",
+  pin: "M5 2.5h6M6 2.5v4L4 9v1h8V9l-2-2.5v-4M8 10v4",
+  sync: "M3 7a5 5 0 0 1 9-2l1 1M13 3v3h-3M13 9a5 5 0 0 1-9 2l-1-1M3 13v-3h3",
+  outline: "M2 4h1M2 8h1M2 12h1M6 4h8M6 8h8M6 12h8",
+  expand: "M2.5 6V2.5H6M10 2.5h3.5V6M2.5 10v3.5H6M10 13.5h3.5V10",
+  shrink: "M2.5 6H6V2.5M10 2.5V6h3.5M2.5 10H6v3.5M10 13.5V10h3.5",
+  wrap: "M2 4h12M2 8h9a2.5 2.5 0 0 1 0 5H7M9 11l-2 2 2 2M2 12h2",
+  phone: "M4 2h8v12H4zM7 12h2",
+  pending: "M8 2a6 6 0 1 1-6 6",
   alert: "M8 2.700l5.7 10.100h-11.400zM8 6.700v2.800M8 11.200h.01",
   check: "M3.5 8.500l3 3 6-6.5"
 } as const;

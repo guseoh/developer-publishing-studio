@@ -1,4 +1,4 @@
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Issue, Library, PostSummary, StudioState } from "../shared/types.ts";
 import { api, listen } from "./api.ts";
@@ -6,7 +6,7 @@ import { Comparison, Dialog, History } from "./Dialogs.tsx";
 import { beforeClose, closeWindow } from "./app-window.ts";
 import type { Suggestions } from "./assist.ts";
 import { DocumentSession, type SaveState } from "./document-session.ts";
-import { type Left, MarkdownEditor } from "./editor.ts";
+import { type Left, MarkdownEditor, type ReadingPosition } from "./editor.ts";
 import { AddImage, NewPost, NewSeries, Shortcuts } from "./Forms.tsx";
 import { setField } from "../shared/frontmatter.ts";
 import { findHeadings } from "./headings.ts";
@@ -21,13 +21,15 @@ import { imageTargets, linkTargets, suggestImageName } from "./names.ts";
 import { PostList } from "./PostList.tsx";
 import { PreviewPane } from "./PreviewPane.tsx";
 import { Problems } from "./Problems.tsx";
+import { Splitter } from "./Splitter.tsx";
 import { describeRun, PublishSheet } from "./Publish.tsx";
 import { type CommandId, findShortcut, keysOf } from "./shortcuts.ts";
 import { useStored } from "./stored.ts";
 import { neighbour, stepTab, withTab } from "./tabs.ts";
 import { Tabs } from "./Tabs.tsx";
+import { infoLines } from "../shared/lines.ts";
 
-const SAVE_LABEL: Record<SaveState["kind"], string> = { saved: "저장됨", dirty: "입력 중", saving: "저장 중", conflict: "저장 멈춤", error: "저장하지 못함" };
+const SAVE_LABEL: Record<SaveState["kind"], string> = { saved: "저장됨", dirty: "변경됨", saving: "저장 중", conflict: "충돌 발생", error: "저장 실패" };
 
 const pathFromHash = () => {
   try {
@@ -55,15 +57,23 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [current, setCurrent] = useState<string | null>(null);
   /** The posts with a tab, also those of another blog or a deleted file, which are not shown. */
   const [tabs, setTabs] = useStored<string[]>("studio.tabs", []);
+  const [pinned, setPinned] = useStored<string[]>("studio.pinned", []);
+  const [closed, setClosed] = useState<string[]>([]);
   const [text, setText] = useState("");
   /** The line with the cursor. */
   const [line, setLine] = useState(1);
+  const [column, setColumn] = useState(1);
+  const [savedAt, setSavedAt] = useState("");
   const [save, setSave] = useState<SaveState>({ kind: "saved" });
   const [online, setOnline] = useState(true);
   const [notice, setNotice] = useState("");
   const [dialog, setDialog] = useState<"conflict" | "new-post" | "new-series" | "shortcuts" | "close" | "outside" | { tool: "images" | "links"; post: string | null } | { formatted: string } | { history: "saves" | "commits"; first?: string } | null>(null);
   const [showList, setShowList] = useStored<boolean>("studio.list", true);
   const [showPreview, setShowPreview] = useStored<boolean>("studio.preview", true);
+  const [expanded, setExpanded] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const reviewed = useRef(new Map<string, string>());
+  const problems = useRef<HTMLElement>(null);
   const [showProblems, setShowProblems] = useStored<boolean>("studio.problems", false);
   /** Whether the form shows its entries. What is complete stays folded. */
   const [showInfo, setShowInfo] = useState(false);
@@ -73,13 +83,15 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [showSource, setShowSource] = useState(false);
   const [quoteKey, setQuoteKey] = useStored<boolean>("studio.quoteKey", true);
   const [hideMarks, setHideMarks] = useStored<boolean>("studio.hideMarks", true);
-  const [showMinimap, setShowMinimap] = useStored<boolean>("studio.minimap", true);
+  const [minimap, setMinimap] = useStored<boolean | "auto">("studio.minimap", "auto");
+  const [focused, setFocused] = useState(false);
+  const focusPosition = useRef<ReadingPosition | null>(null);
+  const focusStart = useRef<{ position: ReadingPosition; text: string; scrollTop: number } | null>(null);
   const [library, setLibrary] = useState(NO_LIBRARY);
   /** Images waiting for a name and a description, one dialog at a time. */
   /** The text before another program changed the open post. */
   const [outside, setOutside] = useState<string | null>(null);
   const [images, setImages] = useState<{ file: File; line: number }[]>([]);
-  const [share, setShare] = useStored<number>("studio.split", 50);
 
   const sheet = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -114,6 +126,8 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     editor.current?.destroy();
     editor.current = null;
     setCurrent(null);
+    setExpanded(false);
+    setFocused(false);
     setText("");
     setShowSource(false);
     setImages([]);
@@ -152,7 +166,12 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       closeDocument();
       setNotice("");
       const next = new DocumentSession(document, api, {
-        onState: setSave,
+        onState: (state) => {
+          setSave(state);
+          if (state.kind === "saved" && next.savedAt) {
+            setSavedAt(next.savedAt.toLocaleTimeString("ko-KR"));
+          }
+        },
         onReplace: (source) => {
           editor.current?.replace(source);
           setText(source);
@@ -167,14 +186,20 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
           next.edit(value);
           setText(value);
         },
-        onLine: setLine,
+        onLine: (line, column) => {
+          setLine(line);
+          setColumn(column);
+        },
         onFiles: (files) => latest.current.addFiles(files),
         suggestions: () => latest.current.suggestions()
       });
       setCurrent(path);
+      setExpanded(false);
       setTabs((list) => withTab(list, path, from));
       setText(document.source);
       setLine(editor.current.line);
+      setColumn(editor.current.column);
+      setSavedAt("");
       setShowInfo(isUnfinished(document.source));
       sheet.current.scrollTop = 0;
       pendingLine.current = line ?? null;
@@ -281,6 +306,23 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const editable = useMemo(() => current !== null && isEditable(text, library), [current, text, library]);
   useLayoutEffect(() => editor.current?.hideInfo(editable && !showSource), [current, editable, showSource]);
   useLayoutEffect(() => editor.current?.hideMarks(hideMarks), [current, hideMarks]);
+  useLayoutEffect(() => {
+    const position = focusPosition.current;
+    focusPosition.current = null;
+    if (!position || !editor.current) return;
+    editor.current.focus();
+    editor.current.scrollBack(position);
+    if (!focused) {
+      focusStart.current = null;
+      return;
+    }
+    // Wrapping can put the same character on a different visual line. Keep the
+    // original anchor for a round trip unless the reader moved or edited.
+    const frame = requestAnimationFrame(() => {
+      if (sheet.current) focusStart.current = { position, text, scrollTop: sheet.current.scrollTop };
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused]);
   useEffect(() => {
     const before = current ? left.current.get(current) : undefined;
     if (pendingFocus.current) editor.current?.view.focus();
@@ -307,7 +349,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     if (covered || !editor.current) return;
     if (refocus.current || document.activeElement === editor.current.view.contentDOM) editor.current.focus();
     refocus.current = false;
-  }, [covered]);
+  }, [covered, showPreview]);
 
   const headings = useMemo(() => findHeadings(text), [text]);
   const infoIssues = mine.filter((issue) => issue.rule === "frontmatter" && issue.severity === "block");
@@ -315,8 +357,22 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   useEffect(() => {
     if (unsettled) setShowInfo(true);
   }, [current, unsettled]);
-  const letters = useMemo(() => text.replace(/^---\n[\s\S]*?\n---(\n|$)/, "").replace(/\s/g, "").length, [text]);
+  const stats = useMemo(() => {
+    const body = text.replace(/^---\n[\s\S]*?\n---(\n|$)/, "");
+    const letters = body.replace(/\s/g, "").length;
+    return { letters, minutes: Math.ceil(letters / 500), images: body.match(/!\[.*?\]\(|!\[\[/g)?.length ?? 0, info: infoLines(text) };
+  }, [text]);
   const blocked = mine.filter((issue) => issue.severity === "block").length;
+  const warnings = mine.length - blocked;
+  const checking = check.state === "running" || check.state === "idle";
+  const issueLabel = check.state === "failed" ? "검사 실패" : checking ? "검사 중"
+    : blocked ? `발행 막힘 ${blocked}` : warnings ? `주의 ${warnings}` : "문제 없음";
+  const activeRun = runs.find((run) => run.post === current && run.state === "running");
+  useEffect(() => {
+    for (const id of reviewed.current.keys()) {
+      if (!runs.some((run) => run.id === id && (run.state === "running" || run.state === "review"))) reviewed.current.delete(id);
+    }
+  }, [runs]);
 
   const go = (issue: Issue) => {
     if (posts.some((entry) => entry.path === issue.file)) void openPost(issue.file, issue.line);
@@ -340,19 +396,45 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   /** Opens what is going on with this post, or starts with checking it. */
   const publish = async (path: string, again = false) => {
     const known = runs.find((entry) => entry.post === path);
-    const stale = known?.state === "done" || (known?.state === "failed" && !known.pull && known.retry?.includes("prepare"));
+    const changed = known?.state === "review" && session.current?.path === path && reviewed.current.get(known.id) !== session.current.text;
+    const stale = changed || known?.state === "done" || (known?.state === "failed" && !known.pull && known.retry?.includes("prepare"));
     if (known && !stale && !again) return setShown(known.id);
-    if (session.current?.path === path && !(await session.current.flush())) {
-      setShown(null);
-      return setNotice("저장하지 못한 내용이 있어 발행을 시작하지 않았습니다.");
-    }
-    api.publish(path).then((run) => {
+    if (preparing) return;
+    setPreparing(true);
+    const document = session.current;
+    const source = document?.path === path ? document.text : undefined;
+    try {
+      if (document?.path === path) {
+        if (!(await document.flush())) {
+          setShown(null);
+          return setNotice("저장하지 못한 내용이 있어 발행을 시작하지 않았습니다.");
+        }
+        const result = await api.check();
+        if (session.current !== document) return;
+        if (document.text !== source || document.hasUnsavedText || document.state.kind !== "saved") {
+          setShown(null);
+          return setNotice("검사 중 글이 바뀌었습니다. 발행을 다시 눌러 최신 내용을 확인하세요.");
+        }
+        if (result.state === "failed" || result.issues.some((issue) => issue.file === path && issue.severity === "block")) {
+          flushSync(() => {
+            setCheck(result);
+            setShown(null);
+            setShowProblems(true);
+          });
+          problems.current?.focus();
+          return;
+        }
+      }
+      const run = await api.publish(path);
+      if (source !== undefined) reviewed.current.set(run.id, source);
       setRuns((list) => (list.some((entry) => entry.id === run.id) ? list : [...list, run]));
-      setShown(run.id);
-    }, (error: Error) => {
+      if (session.current === document) setShown(run.id);
+    } catch (error) {
       setShown(null);
-      setNotice(error.message);
-    });
+      setNotice((error as Error).message);
+    } finally {
+      setPreparing(false);
+    }
   };
   const shownRun = runs.find((run) => run.id === shown);
   /** Goes to a line, or to the form when it shows that line instead. */
@@ -380,11 +462,30 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     const { line } = editor.current;
     setImages(pictures.map((file) => ({ file, line })));
   };
-  const openTabs = tabs.flatMap((path) => posts.find((entry) => entry.path === path) ?? []);
+  const openTabs = tabs.flatMap((path) => posts.find((entry) => entry.path === path) ?? [])
+    .sort((a, b) => Number(pinned.includes(b.path)) - Number(pinned.includes(a.path)));
   const paths = openTabs.map((entry) => entry.path);
+  const recent = closed.find((path) => !paths.includes(path) && posts.some((post) => post.path === path));
   const forget = (gone: string[]) => {
     setTabs((list) => list.filter((path) => !gone.includes(path)));
+    setPinned((list) => list.filter((path) => !gone.includes(path)));
+    setClosed((list) => [...gone.toReversed(), ...list.filter((path) => !gone.includes(path))].slice(0, 20));
     for (const path of gone) left.current.delete(path);
+  };
+  const closeOthers = (rightOnly: boolean) => {
+    const start = rightOnly && current ? paths.indexOf(current) + 1 : 0;
+    forget(paths.slice(start).filter((path) => path !== current && !pinned.includes(path)));
+  };
+  const toggleFocus = () => {
+    if (!editor.current) return;
+    if (expanded) {
+      setExpanded(false);
+      return;
+    }
+    const start = focusStart.current;
+    focusPosition.current = focused && start && start.text === text && start.scrollTop === sheet.current?.scrollTop
+      ? start.position : editor.current.position();
+    setFocused(!focused);
   };
   /** Shows the start screen. */
   const closeLast = () => {
@@ -411,8 +512,15 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   };
   const run = (id: CommandId) => {
     if (id === "save") void session.current?.flush();
-    else if (id === "list") setShowList(!showList);
-    else if (id === "preview") setShowPreview(!showPreview);
+    else if (id === "focus") toggleFocus();
+    else if (id === "reopen-tab") {
+      if (recent) void openPost(recent, undefined, true);
+    } else if (id === "list" || id === "preview") {
+      if (expanded) setExpanded(false);
+      else if (focused) toggleFocus();
+      else if (id === "list") setShowList(!showList);
+      else setShowPreview(!showPreview);
+    }
     else if (id === "next-tab" || id === "previous-tab") {
       const next = stepTab(paths, target.current ?? current, id === "next-tab" ? 1 : -1);
       if (next) void openPost(next, undefined, true);
@@ -460,18 +568,6 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       }
     }, (error: Error) => setNotice(error.message));
   };
-  const drag = (event: PointerEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    const area = event.currentTarget.parentElement?.getBoundingClientRect();
-    if (area) setShare(Math.round(Math.min(75, Math.max(25, ((event.clientX - area.left) / area.width) * 100))));
-  };
-  const nudge = (event: KeyboardEvent) => {
-    const step = event.key === "ArrowLeft" ? -2 : event.key === "ArrowRight" ? 2 : 0;
-    if (!step) return;
-    event.preventDefault();
-    setShare(Math.min(75, Math.max(25, share + step)));
-  };
-
   /** These read the files, so what was just typed has to be in them. */
   const openTool = (tool: "images" | "links", path: string | null) => {
     void Promise.resolve(session.current?.flush() ?? true).then((saved) => (saved ? setDialog({ tool, post: path }) : setNotice("저장하지 못한 내용이 있어 열지 않았습니다.")));
@@ -486,22 +582,23 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   };
 
   return (
-    <div className="workbench" data-list={showList} style={{ "--split": `${share}%` } as CSSProperties}>
+    <div className="workbench" data-list={showList} data-focus={focused}>
       {showList && <PostList
         posts={posts} current={current} issues={check.issues} blog={initial.project?.name ?? ""}
         menu={[{ label: "이미지 관리", run: () => openTool("images", null) }, { label: "외부 링크 확인", run: () => openTool("links", null) }, { label: "단축키", run: () => setDialog("shortcuts") }, { label: "다른 블로그 열기", run: switchBlog }]}
         onOpen={(path) => void openPost(path)} onNew={newPost} onCollapse={() => setShowList(false)}
       />}
       <main className="main">
-        {openTabs.length > 0 && <Tabs posts={openTabs} current={current} onOpen={(path) => void openPost(path, undefined, true)} onClose={(path) => void closeTab(path)} />}
-        <div className="desk" data-preview={showPreview && current !== null}>
-          <section className="writing" aria-label="편집">
+        {openTabs.length > 0 && <Tabs posts={openTabs} current={current} pinned={pinned} onOpen={(path) => void openPost(path, undefined, true)} onClose={(path) => void closeTab(path)} />}
+        <div className="desk" data-preview={showPreview && current !== null} data-expanded={expanded}>
+          <section className="writing" aria-label="편집" inert={expanded}>
             <header className="pane-head">
-              {!showList && <>
+              {focused && <button className="exit-focus" onClick={toggleFocus}>집중 모드 종료 <kbd>{keysOf("focus")}</kbd></button>}
+              {!focused && !showList && <>
                 <button className="icon-button" aria-label="글 목록 펼치기" title={`글 목록 펼치기 (${keysOf("list")})`} onClick={() => setShowList(true)}><Icon name="sidebar" /></button>
                 <button className="icon-button" aria-label="새 글" title="새 글" onClick={newPost}><Icon name="plus" /></button>
               </>}
-              {current && <>
+              {current && !focused && <>
                 <div className="pane-title" data-scrolled={scrolled}>
                   <h1>{post?.title ?? current}</h1>
                   <span className="pane-path">{current}</span>
@@ -516,13 +613,19 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
                     { label: "이미지 관리", run: () => openTool("images", current) },
                     { label: "외부 링크 확인", run: () => openTool("links", current) },
                     { label: hideMarks ? "Markdown 기호 모두 보기" : "Markdown 기호 숨기기", run: () => setHideMarks(!hideMarks) },
-                    { label: showMinimap ? "미니맵 숨기기" : "미니맵 보기", run: () => setShowMinimap(!showMinimap) },
+                    { label: "집중 모드", keys: keysOf("focus"), run: toggleFocus },
+                    { label: "미니맵 자동", selected: minimap === "auto", run: () => setMinimap("auto") },
+                    { label: "미니맵 보기", selected: minimap === true, run: () => setMinimap(true) },
+                    { label: "미니맵 숨기기", selected: minimap === false, run: () => setMinimap(false) },
                     { label: showSource ? "글 정보 원문 숨기기" : "글 정보 원문 보기", run: () => setShowSource(!showSource) },
-                    ...(openTabs.length > 1 ? [{ label: "다른 탭 모두 닫기", run: () => forget(paths.filter((path) => path !== current)) }] : []),
+                    { label: pinned.includes(current) ? "탭 고정 해제" : "탭 고정", run: () => setPinned(pinned.includes(current) ? pinned.filter((path) => path !== current) : [...pinned, current]) },
+                    ...(paths.some((path) => path !== current && !pinned.includes(path)) ? [{ label: "다른 탭 모두 닫기", run: () => closeOthers(false) }] : []),
+                    ...(paths.slice(paths.indexOf(current) + 1).some((path) => !pinned.includes(path)) ? [{ label: "오른쪽 탭 닫기", run: () => closeOthers(true) }] : []),
+                    ...(recent ? [{ label: "최근 닫은 탭 다시 열기", keys: keysOf("reopen-tab"), run: () => void openPost(recent, undefined, true) }] : []),
                     { label: "단축키", run: () => setDialog("shortcuts") }
                   ]} />
                   <button className="icon-button" aria-label="미리보기" aria-pressed={showPreview} title={`미리보기 접고 펼치기 (${keysOf("preview")})`} onClick={() => setShowPreview(!showPreview)}><Icon name="split" /></button>
-                  <button className="primary" onClick={() => void publish(current)}>발행</button>
+                  <button className="primary" disabled={preparing} onClick={() => void publish(current)}>{preparing ? "확인 중" : activeRun ? "발행 진행 상황" : "발행"}</button>
                 </div>
               </>}
               <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(event) => {
@@ -545,7 +648,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
               <button onClick={() => setOutside(null)}>확인</button>
             </div>}
             {save.kind === "error" && <div className="banner" role="alert"><p>{save.message} 내용은 화면에 남아 있으며 계속 다시 시도합니다.</p><button onClick={() => void session.current?.flush()}>지금 저장</button></div>}
-            <div className="sheet-area" data-minimap={showMinimap} hidden={!current}>
+            <div className="sheet-area" data-minimap={minimap} hidden={!current}>
               <div className="sheet" ref={sheet} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 64)}>
                 <div className="page">
                   {current && <InfoForm
@@ -557,39 +660,48 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
                   <div className="editor" ref={host} />
                 </div>
               </div>
-              {current && showMinimap && <MinimapView key={current} editor={editor} />}
+              {current && minimap !== false && !focused && <MinimapView key={current} editor={editor} />}
             </div>
             {!current && <div className="start">
               <h2>무엇을 쓸까요?</h2>
               <p>목록에서 글을 고르거나 새로 시작하세요.</p>
               <button className="primary" onClick={newPost}>새 글 쓰기</button>
             </div>}
-            {showProblems && current && <Problems check={check} posts={posts} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
+            {showProblems && current && <Problems ref={problems} check={check} posts={posts} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
             <div className="notices">
               {runs.map((run) => (
-                <button key={run.id} className="run" data-state={run.state} title={run.title} onClick={() => setShown(run.id)}>
+                <button key={run.id} className="run" data-state={run.state} title={run.title} onClick={() => {
+                  if (run.state === "review" && run.post === current) void publish(run.post);
+                  else setShown(run.id);
+                }}>
                   <span>{describeRun(run)}</span><span className="run-title">{run.title}</span>
                 </button>
               ))}
               <p className="notice" role="status">{notice}</p>
             </div>
             {current && <footer className="status">
-              <span className="status-save" data-state={save.kind}>{SAVE_LABEL[save.kind]}</span>
-              <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)} data-alert={blocked > 0 || check.state === "failed"}>
-                <Icon name={mine.length || check.state === "failed" ? "alert" : "check"} />{check.state === "failed" ? "검사 실패" : `문제 ${mine.length}`}
+              <span className="status-save" data-state={save.kind} title={savedAt ? `마지막 저장 ${savedAt}` : undefined}>
+                <Icon name={save.kind === "saved" ? "check" : save.kind === "error" || save.kind === "conflict" ? "alert" : "pending"} />{SAVE_LABEL[save.kind]}
+              </span>
+              <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)}
+                data-state={check.state === "failed" ? "failed" : checking ? "checking" : blocked ? "block" : warnings ? "warn" : "done"}>
+                <Icon name={checking ? "pending" : mine.length || check.state === "failed" ? "alert" : "check"} />{issueLabel}
               </button>
               <LineCommit key={current} post={current} text={text} line={line} version={runs.filter((entry) => entry.state === "done").length} onOpen={(first) => setDialog({ history: "commits", first })} />
-              <span className="status-letters">{letters.toLocaleString("ko")}자</span>
+              <span className="status-details">{stats.minutes}분 읽기 · 이미지 {stats.images} · {Math.max(1, line - stats.info)}줄 {column}열</span>
+              <span className="status-letters">{stats.letters.toLocaleString("ko")}자</span>
             </footer>}
           </section>
           {showPreview && current && <>
-            <div
-              className="seam" role="separator" aria-orientation="vertical" aria-label="편집과 미리보기 폭"
-              aria-valuenow={share} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
-              onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={drag} onKeyDown={nudge}
-            />
+            {!focused && <Splitter />}
             <PreviewPane
+              key={current}
               post={current} text={text} online={online} headings={headings} sheet={sheet} topLine={() => editor.current?.topLine ?? 1}
+              expanded={expanded} onExpand={() => setExpanded(!expanded)} onClose={() => {
+                setExpanded(false);
+                setShowPreview(false);
+                refocus.current = true;
+              }}
               onHeading={(heading) => goTo(heading.line)} onLink={follow}
             />
           </>}

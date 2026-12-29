@@ -81,6 +81,23 @@ test("탭을 키와 마우스로 옮기고 닫으며, 다시 열어도 남는다
   await expect(page.getByText("무엇을 쓸까요?")).toBeVisible();
 });
 
+test("열린 글 목록에서 이동하고 고정 탭을 유지하며 닫은 탭을 복원한다", async ({ desk: { page, open } }) => {
+  for (const title of ["하나", "둘", "윈도우 글"]) await open(title);
+  await more(page, "탭 고정");
+  await expect(tabs(page)).toHaveText(["윈도우 글", "하나", "둘"]);
+  await page.getByRole("button", { name: "열린 글 목록" }).click();
+  await page.getByRole("menuitem", { name: /jpa\/one.md/ }).click();
+  await expect(active(page)).toHaveText("하나");
+  await more(page, "오른쪽 탭 닫기");
+  await expect(tabs(page)).toHaveText(["윈도우 글", "하나"]);
+  await page.keyboard.press("Control+Shift+t");
+  await expect(active(page)).toHaveText("둘");
+  await more(page, "다른 탭 모두 닫기");
+  await expect(tabs(page)).toHaveText(["윈도우 글", "둘"]);
+  await page.reload();
+  await expect(tabs(page).first().locator(".pin")).toBeVisible();
+});
+
 test("다른 탭의 파일이 바뀌면 새 내용을 보이고, 지워지면 탭을 뺀다", async ({ desk: { page, blog, open, type } }) => {
   await open("하나");
   await type("내가 쓴 문장");

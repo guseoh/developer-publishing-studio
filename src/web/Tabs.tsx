@@ -1,16 +1,17 @@
 import { useEffect, useRef } from "react";
 import type { PostSummary } from "../shared/types.ts";
 import { Icon } from "./Icon.tsx";
+import { Menu } from "./Menu.tsx";
 import { keysOf } from "./shortcuts.ts";
 
-type Props = { posts: PostSummary[]; current: string | null; onOpen: (path: string) => void; onClose: (path: string) => void };
+type Props = { posts: PostSummary[]; current: string | null; pinned: string[]; onOpen: (path: string) => void; onClose: (path: string) => void };
 
 /** The open posts, side by side. */
-export function Tabs({ posts, current, onOpen, onClose }: Props) {
+export function Tabs({ posts, current, pinned, onOpen, onClose }: Props) {
   const strip = useRef<HTMLUListElement>(null);
   useEffect(() => {
     strip.current?.querySelector("[data-current=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [current, posts.length]);
+  }, [current, posts.length, pinned]);
   useEffect(() => {
     const element = strip.current!;
     const wheel = (event: WheelEvent) => {
@@ -36,11 +37,17 @@ export function Tabs({ posts, current, onOpen, onClose }: Props) {
               if (event.button === 1) onClose(post.path);
             }}
           >
-            <button className="tab-open" title={`${post.title}\n${post.path}`} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}><span>{post.title}</span></button>
+            <button className="tab-open" title={`${post.title}\n${post.path}`} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
+              {pinned.includes(post.path) && <span className="pin" aria-label="고정됨"><Icon name="pin" /></span>}
+              <span>{post.title}</span>
+            </button>
             <button className="tab-close" aria-label={`${post.title} 탭 닫기`} title={post.path === current ? `닫기 (${keysOf("close-tab")})` : "닫기"} onClick={() => onClose(post.path)}><Icon name="close" /></button>
           </li>
         ))}
       </ul>
+      {posts.length > 1 && <Menu label="열린 글 목록" items={posts.map((post) => ({
+        label: post.title, detail: post.path, selected: post.path === current, run: () => onOpen(post.path)
+      }))}><Icon name="chevron" /></Menu>}
     </nav>
   );
 }

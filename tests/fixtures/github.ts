@@ -104,8 +104,8 @@ function mergePull(origin: string, pull: State["pulls"][number], title: string):
 export type Remote = {
   blog: Fixture;
   execute: Execute;
-  /** A folder with a `gh` program for tests that start Studio itself. */
-  bin: string;
+  /** Prepares the mock CLI only for tests that start Studio itself. */
+  cliEnvironment: () => Promise<NodeJS.ProcessEnv>;
   state: () => State;
   change: (values: Partial<State>) => void;
   /** Requests that `gh` received. */
@@ -150,12 +150,25 @@ export async function createRemote(make: Record<string, string | Uint8Array> | (
   local("commit", "--quiet", "-m", "처음");
   local("push", "--quiet", "origin", "main");
 
-  const bin = path.join(folder, "bin");
-  await mkdir(bin);
-  await writeFile(path.join(bin, "gh"), `#!/bin/sh\nFAKE_GITHUB='${folder}' exec '${process.execPath}' '${fileURLToPath(import.meta.url)}' "$@"\n`, { mode: 0o755 });
-
   return {
-    blog, bin, state, change, git: local, calls: () => readFileSync(path.join(folder, "calls.log"), "utf8"), origin: (...args) => git(origin, ...args),
+    blog, state, change, git: local, calls: () => readFileSync(path.join(folder, "calls.log"), "utf8"), origin: (...args) => git(origin, ...args),
+    cliEnvironment: async () => {
+      const bin = path.join(folder, "bin");
+      await mkdir(bin);
+      const env = {
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        FAKE_GITHUB: folder,
+        FAKE_GITHUB_NODE: process.execPath,
+        FAKE_GITHUB_SCRIPT: fileURLToPath(import.meta.url)
+      };
+      if (process.platform === "win32") {
+        const compiler = path.join(process.env.SystemRoot!, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+        execFileSync(compiler, ["/nologo", "/target:exe", `/out:${path.join(bin, "gh.exe")}`, fileURLToPath(new URL("./gh.cs", import.meta.url))], { windowsHide: true });
+      } else {
+        await writeFile(path.join(bin, "gh"), '#!/bin/sh\nexec "$FAKE_GITHUB_NODE" "$FAKE_GITHUB_SCRIPT" "$@"\n', { mode: 0o755 });
+      }
+      return env;
+    },
     execute: async (args, input = "") => answer(folder, args, input),
     commit: (files) => {
       const index = { ...process.env, ...identity, GIT_INDEX_FILE: path.join(folder, "remote.index") };

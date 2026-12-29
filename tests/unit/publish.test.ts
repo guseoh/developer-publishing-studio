@@ -43,7 +43,7 @@ const reaches = (state: PublishRun["state"], step?: PublishRun["step"], of = pub
   const run = of.runs[0];
   if (run?.state === "failed" && state !== "failed") throw new Error(`${run.step}: ${run.message}\n${run.log ?? ""}`);
   return run?.state === state && (!step || run.step === step) ? run : null;
-}, `${state} 상태가 되지 않았습니다.`, 15_000);
+}, `${state} 상태가 되지 않았습니다.`, process.platform === "win32" ? 30_000 : 15_000);
 const review = async (name = "jpa/new.md") => {
   await publisher.prepare(name);
   return reaches("review");

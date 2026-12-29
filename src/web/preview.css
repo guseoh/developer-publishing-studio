@@ -1,7 +1,7 @@
 /* The rendered post. Lives in a shadow root and takes its colours from styles.css. */
 :host { display: block; }
 * { box-sizing: border-box; }
-article { max-width: 780px; margin: 0 auto; padding: 24px 34px 45vh; color: var(--ink); font-size: 16px; line-height: 1.8; overflow-wrap: anywhere; word-break: keep-all; }
+article { max-width: 780px; margin: 0 auto; padding: 24px var(--preview-padding, 34px) 45vh; color: var(--ink); font-size: 16px; line-height: 1.8; overflow-wrap: anywhere; word-break: keep-all; }
 article > :first-child { margin-top: 0; }
 :is(p, ul, ol, blockquote, pre, table, figure, details, .markdown-alert, .table-scroll, .link-mention, .obsidian-image-grid) { margin: 0 0 1em; }
 :is(h1, h2, h3, h4, h5, h6) { margin: 1.9em 0 0.6em; color: var(--heading); font-weight: 700; line-height: 1.4; letter-spacing: -0.01em; }
@@ -32,6 +32,7 @@ code { font-family: var(--font-mono); font-size: 0.88em; }
 :not(pre) > code { padding: 2px 5px; border-radius: 4px; background: var(--surface-2); color: var(--heading); }
 pre { padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow-x: auto; line-height: 1.65; word-break: normal; overflow-wrap: normal; }
 pre code { font-size: 0.86em; }
+pre, pre code, pre code * { white-space: var(--code-wrap, pre); overflow-wrap: var(--code-break, normal); }
 .astro-code { color: light-dark(var(--shiki-light), var(--shiki-dark)); background: light-dark(var(--shiki-light-bg), var(--shiki-dark-bg)); }
 .astro-code span { color: light-dark(var(--shiki-light), var(--shiki-dark)); }
 pre[data-code-title]::before { content: attr(data-code-title); display: block; margin: -14px -16px 12px; padding: 7px 16px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--muted); font: 600 12.5px/1.5 var(--font-ui); }
@@ -60,6 +61,8 @@ details[open] > summary { margin-bottom: 0.6em; }
 .obsidian-more > :not(summary) { margin-left: 20px; }
 
 img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: middle; }
+img[role="button"] { cursor: zoom-in; }
+img[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 img.light-bg { padding: 10px; background: #fff; }
 img.full-width { width: 100%; }
 figure { text-align: center; }

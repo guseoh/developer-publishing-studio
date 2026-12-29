@@ -107,20 +107,23 @@ export const baseExtensions: Extension = [
 ];
 
 /** What a post needs to be shown again the way it was left. */
-export type Left = {
-  /** The text, the selection and the undo history. */
-  state: unknown;
+export type ReadingPosition = {
   /** How far the sheet was scrolled, for as long as the form above the text shows. */
   scrollTop: number;
   /** The first line on screen and how many pixels of it were out of sight. */
   top: { pos: number; hidden: number } | null;
 };
 
+export type Left = ReadingPosition & {
+  /** The text, the selection and the undo history. */
+  state: unknown;
+};
+
 const KEPT = { history: historyField };
 
 type Hooks = {
   onEdit: (text: string) => void;
-  onLine: (line: number) => void;
+  onLine: (line: number, column: number) => void;
   onFiles: (files: File[]) => void;
   suggestions: () => Suggestions;
 };
@@ -193,7 +196,11 @@ export class MarkdownEditor {
         if (update.docChanged && !update.transactions.some((entry) => entry.annotation(fromDisk))) onEdit(update.state.doc.toString());
         if (update.docChanged) this.#minimap?.refresh();
         else if (update.geometryChanged) this.#minimap?.redraw();
-        if (update.docChanged || update.selectionSet) onLine(update.state.doc.lineAt(update.state.selection.main.head).number);
+        if (update.docChanged || update.selectionSet) {
+          const head = update.state.selection.main.head;
+          const line = update.state.doc.lineAt(head);
+          onLine(line.number, head - line.from + 1);
+        }
       })
     ];
     this.view = new EditorView({
@@ -204,17 +211,26 @@ export class MarkdownEditor {
     this.replace(source);
   }
 
-  leave(): Left {
+  position(): ReadingPosition {
     const { view } = this;
     const { scrollTop } = this.#sheet;
     const { top } = this.#sheet.getBoundingClientRect();
-    const pos = view.documentTop < top ? view.lineBlockAtHeight(top - view.documentTop).from : null;
-    const place = pos === null ? null : view.coordsAtPos(pos);
-    return { state: view.state.toJSON(KEPT), scrollTop, top: pos !== null && place ? { pos, hidden: top - place.top } : null };
+    if (view.documentTop >= top) return { scrollTop, top: null };
+    const block = view.lineBlockAtHeight(top - view.documentTop);
+    // A wrapped paragraph can start several visual lines above the sheet.
+    const x = view.contentDOM.getBoundingClientRect().left + 10;
+    const visible = view.posAtCoords({ x, y: top + 1 });
+    const pos = visible !== null && visible > block.from && visible < block.to ? visible + 1 : block.from;
+    const place = view.coordsAtPos(pos);
+    return { scrollTop, top: place ? { pos, hidden: top - place.top } : null };
+  }
+
+  leave(): Left {
+    return { state: this.view.state.toJSON(KEPT), ...this.position() };
   }
 
   /** Scrolls to where the post was left. */
-  scrollBack({ scrollTop, top }: Left): void {
+  scrollBack({ scrollTop, top }: ReadingPosition): void {
     if (top) this.view.dispatch({ effects: EditorView.scrollIntoView(Math.min(top.pos, this.view.state.doc.length), { y: "start", yMargin: -top.hidden }) });
     else this.#sheet.scrollTop = scrollTop;
   }
@@ -229,6 +245,11 @@ export class MarkdownEditor {
 
   get line(): number {
     return this.view.state.doc.lineAt(this.view.state.selection.main.head).number;
+  }
+
+  get column(): number {
+    const head = this.view.state.selection.main.head;
+    return head - this.view.state.doc.lineAt(head).from + 1;
   }
 
   /** The first line on screen, with how far it is scrolled past as a fraction. 1 while the form above still shows. */

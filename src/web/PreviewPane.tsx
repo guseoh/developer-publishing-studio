@@ -1,8 +1,12 @@
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import type { Heading } from "./headings.ts";
 import { ConflictError } from "./document-session.ts";
 import { MarkdownView } from "./markdown-view.ts";
+import { Dialog } from "./Dialogs.tsx";
+import { Icon } from "./Icon.tsx";
+import { Menu } from "./Menu.tsx";
+import { useStored } from "./stored.ts";
 
 type Props = {
   post: string;
@@ -14,29 +18,61 @@ type Props = {
   topLine: () => number;
   onHeading: (heading: Heading) => void;
   onLink: (href: string) => void;
+  expanded: boolean;
+  onExpand: () => void;
+  onClose: () => void;
 };
 
 /** What is being written, rendered with the blog's own Markdown plugins. */
-export function PreviewPane({ post, text, online, headings, sheet, topLine, onHeading, onLink }: Props) {
+export function PreviewPane({ post, text, online, headings, sheet, topLine, onHeading, onLink, expanded, onExpand, onClose }: Props) {
   const [problem, setProblem] = useState("");
+  const [sync, setSync] = useStored("studio.previewSync", true);
+  const [wrap, setWrap] = useStored("studio.previewWrap", false);
+  const [mobile, setMobile] = useState(false);
+  const [active, setActive] = useState<number>();
+  const [image, setImage] = useState<{ src: string; alt: string } | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<MarkdownView | null>(null);
-  const latest = useRef({ topLine, onLink });
-  latest.current = { topLine, onLink };
+  const latest = useRef({ topLine, onLink, sync, expanded });
+  latest.current = { topLine, onLink, sync, expanded };
+  const reading = useRef<ReturnType<MarkdownView["position"]>>(null);
   /** The text to show next. While one is being rendered, only the newest one waits. */
   const job = useRef<{ wanted: { post: string; text: string } | null; busy: boolean }>({ wanted: null, busy: false });
 
   useEffect(() => {
-    view.current = new MarkdownView(stage.current!, host.current!, (href) => latest.current.onLink(href));
+    const scroller = stage.current!;
+    view.current = new MarkdownView(scroller, host.current!, (href) => latest.current.onLink(href),
+      (img) => setImage({ src: img.currentSrc || img.src, alt: img.alt }));
     const element = sheet.current;
-    const follow = () => view.current?.scrollToLine(latest.current.topLine());
+    const follow = () => {
+      if (latest.current.sync && !latest.current.expanded) view.current?.scrollToLine(latest.current.topLine());
+    };
+    let frame = 0;
+    const updateHeading = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setActive(view.current?.currentHeading()));
+    };
+    scroller.addEventListener("scroll", updateHeading, { passive: true });
     element?.addEventListener("scroll", follow, { passive: true });
     return () => {
+      cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", updateHeading);
       element?.removeEventListener("scroll", follow);
       view.current = null;
     };
   }, [sheet]);
+
+  useLayoutEffect(() => {
+    view.current?.restore(reading.current);
+    reading.current = null;
+    setActive(view.current?.currentHeading());
+  }, [expanded, wrap, mobile]);
+
+  function changeLayout(change: () => void) {
+    reading.current = view.current?.position() ?? null;
+    change();
+  }
 
   useEffect(() => {
     const { current } = job;
@@ -51,7 +87,9 @@ export function PreviewPane({ post, text, online, headings, sheet, topLine, onHe
           const { html } = await api.render(next.post, next.text);
           // Another post may have been opened meanwhile.
           if (current.wanted && (current.wanted as { post: string }).post !== next.post) continue;
-          if (view.current?.show(next.post, html)) view.current.scrollToLine(latest.current.topLine());
+          const follow = latest.current.sync && !latest.current.expanded;
+          if (view.current?.show(next.post, html, follow)) view.current.scrollToLine(follow ? latest.current.topLine() : 1);
+          setActive(view.current?.currentHeading());
           setProblem("");
         } catch (error) {
           // The editor already says that the file is gone.
@@ -64,21 +102,34 @@ export function PreviewPane({ post, text, online, headings, sheet, topLine, onHe
 
   const empty = !text.replace(/^---\n[\s\S]*?\n---(\n|$)/, "").trim();
   return (
-    <section className="preview" aria-label="미리보기">
+    <section className="preview" aria-label="미리보기" data-wrap={wrap} data-mobile={mobile}>
       <header className="pane-head">
         <h2>미리보기</h2>
-        {headings.length > 0 && (
-          <select aria-label="제목으로 이동" value="" onChange={(event) => onHeading(headings[Number(event.target.value)]!)}>
-            <option value="" disabled hidden>제목으로 이동</option>
-            {headings.map((heading, index) => <option key={heading.line} value={index}>{"\u2003".repeat(Math.max(0, heading.depth - 2))}{heading.text}</option>)}
-          </select>
-        )}
+        <button className="icon-button" aria-label="스크롤 연동" title="스크롤 연동" aria-pressed={sync} onClick={() => {
+          setSync(!sync);
+          if (!sync) view.current?.scrollToLine(topLine());
+        }}><Icon name="sync" /></button>
+        {headings.length > 0 && <Menu label="목차" items={headings.map((heading) => ({
+          label: heading.text, depth: heading.depth, selected: active === heading.line,
+          run: () => {
+            if (sync) onHeading(heading);
+            view.current?.scrollToLine(heading.line);
+            stage.current?.focus({ preventScroll: true });
+          }
+        }))}><Icon name="outline" /></Menu>}
+        <button className="icon-button" aria-label="코드 줄바꿈" title="코드 줄바꿈" aria-pressed={wrap} onClick={() => changeLayout(() => setWrap(!wrap))}><Icon name="wrap" /></button>
+        <button className="icon-button" aria-label="모바일 본문 폭" title="모바일 본문 폭 390px" aria-pressed={mobile} onClick={() => changeLayout(() => setMobile(!mobile))}><Icon name="phone" /></button>
+        <button className="icon-button" aria-label={expanded ? "분할 복귀" : "미리보기 확대"} title={expanded ? "분할 복귀" : "미리보기 확대"} onClick={() => changeLayout(onExpand)}><Icon name={expanded ? "shrink" : "expand"} /></button>
+        <button className="icon-button" aria-label="미리보기 닫기" title="미리보기 닫기" onClick={onClose}><Icon name="close" /></button>
       </header>
       {problem && <p className="preview-problem" role="status">{problem}</p>}
       <div className="stage" ref={stage} tabIndex={0}>
         {empty && <p className="preview-empty">본문을 쓰면 여기에 보입니다.</p>}
         <div ref={host} />
       </div>
+      {image && <Dialog title={image.alt || "이미지 확대"} onClose={() => setImage(null)} actions={<button onClick={() => setImage(null)}>닫기</button>}>
+        <img className="preview-image" src={image.src} alt={image.alt} />
+      </Dialog>}
     </section>
   );
 }

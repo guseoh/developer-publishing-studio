@@ -279,13 +279,15 @@ export class Publisher {
     const result = await runCommand(this.#project, "check", [], "", { cwd: checkout, signal, timeout: MINUTE });
     if (result.code !== 0) throw new StudioError(502, "command", `검사를 실행하지 못했습니다. ${lastLines(result.stderr)}`);
     const { issues, urls } = parseCheckOutput(result.stdout, this.#project.contentPrefix);
-    const blocking = issues.filter((issue) => issue.severity === "block" && (issue.file === run.post || files.some((file) => file.path === issue.file)))
+    const relevant = issues.filter((issue) => issue.file === run.post || files.some((file) => file.path === issue.file))
       // The checked text lacks the "draft" line, which the editor still shows.
       .map((issue) => (issue.file === run.post && removedLine && issue.line >= removedLine ? { ...issue, line: issue.line + 1 } : issue));
+    const blocking = relevant.filter((issue) => issue.severity === "block");
     blocking.push(...await this.#checkLinks(entry, signal));
     if (blocking.length) return { step: "check", state: "failed", message: "고쳐야 발행할 수 있는 문제가 있습니다.", issues: blocking, retry: ["prepare"] };
 
     const url = urls[run.post] && new URL(urls[run.post]!, this.#publish.deployMeta).href;
+    const warnings = relevant.filter((issue) => issue.severity === "warn");
     this.#update(entry, { step: "build", state: "running", ...(url ? { url } : {}) });
     const changed = files.filter((file) => file.change !== "deleted").map((file) => file.path);
     const built = await runCommand(this.#project, "verify", changed, "", { cwd: checkout, signal, timeout: 10 * MINUTE });
@@ -301,7 +303,7 @@ export class Publisher {
     const target = new URL(url);
     if (target.origin !== new URL(this.#publish.deployMeta).origin) throw new StudioError(502, "preview", "발행할 글의 주소가 블로그 주소와 다릅니다.");
     const preview = await this.#keepPreview(entry, checkout, target.pathname);
-    return { step: "build", state: "review", preview };
+    return { step: "build", state: "review", preview, ...(warnings.length ? { issues: warnings } : {}) };
   }
 
   /** Pages that are gone stop the post. Sites that give no clear answer are only named. */

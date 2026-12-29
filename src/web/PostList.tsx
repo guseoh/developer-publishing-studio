@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Issue, PostSummary } from "../shared/types.ts";
 import { Icon, Mark } from "./Icon.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import { keysOf } from "./shortcuts.ts";
+import { SidebarSplitter } from "./Splitter.tsx";
 import { useStored } from "./stored.ts";
 
 type Props = {
@@ -19,6 +20,10 @@ type Props = {
 export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, onCollapse }: Props) {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState<"all" | "draft">("all");
+  const list = useRef<HTMLDivElement>(null);
+  const active = useRef<HTMLButtonElement>(null);
+  const [outside, setOutside] = useState(false);
+  const reveal = useRef(false);
   /** Names of the groups that were folded. */
   const [folded, setFolded] = useStored<string[]>("studio.folded", []);
   const drafts = posts.filter((post) => post.draft).length;
@@ -33,6 +38,32 @@ export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, on
   }, [posts, only, query]);
   const names = groups.map(([name]) => name);
   const allFolded = names.length > 0 && names.every((name) => folded.includes(name));
+  const currentGroup = groups.find(([, entries]) => entries.some((entry) => entry.path === current))?.[0];
+  const hidden = currentGroup === undefined || (!searching && folded.includes(currentGroup));
+
+  useEffect(() => {
+    if (!active.current) return;
+    const observer = new IntersectionObserver(([entry]) => setOutside(!entry?.isIntersecting), { root: list.current });
+    observer.observe(active.current);
+    return () => observer.disconnect();
+  }, [current, hidden, groups]);
+
+  useLayoutEffect(() => {
+    if (!reveal.current || !active.current) return;
+    reveal.current = false;
+    active.current.scrollIntoView({ block: "nearest" });
+    active.current.focus({ preventScroll: true });
+  });
+
+  function revealCurrent() {
+    const post = posts.find((entry) => entry.path === current);
+    if (!post) return;
+    const group = post.draft ? "쓰는 중" : post.category || "카테고리 없음";
+    reveal.current = true;
+    setQuery("");
+    setOnly("all");
+    setFolded(folded.filter((name) => name !== group));
+  }
 
   return (
     <nav className="posts" aria-label="글 목록">
@@ -48,23 +79,24 @@ export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, on
             <button aria-pressed={only === "all"} onClick={() => setOnly("all")}>전체 {posts.length}</button>
             <button aria-pressed={only === "draft"} onClick={() => setOnly("draft")}>초안 {drafts}</button>
           </div>
+          {current && (hidden || outside) && <button className="icon-button" aria-label="현재 글 찾기" title="현재 글 찾기" onClick={revealCurrent}><Icon name="pin" /></button>}
           {names.length > 1 && !searching && <button className="icon-button" aria-label={allFolded ? "모두 펼치기" : "모두 접기"} title={allFolded ? "모두 펼치기" : "모두 접기"} onClick={() => setFolded(allFolded ? [] : names)}><Icon name={allFolded ? "unfold" : "fold"} /></button>}
         </div>
       </div>
-      <div className="posts-groups">
+      <div className="posts-groups" ref={list}>
         {groups.map(([name, entries]) => {
           const open = searching || !folded.includes(name);
           return (
             <section key={name}>
               <h2>
-                <button className="group" aria-expanded={open} disabled={searching} data-current={!open && entries.some((post) => post.path === current)} onClick={() => setFolded(open ? [...folded, name] : folded.filter((entry) => entry !== name))}>
+                <button className="group" aria-expanded={open} disabled={searching} data-current={currentGroup === name} onClick={() => setFolded(open ? [...folded, name] : folded.filter((entry) => entry !== name))}>
                   <Icon name="chevron" /><span>{name}</span><span className="group-count">{entries.length}</span>
                 </button>
               </h2>
               {open && <ul>
                 {entries.map((post) => (
                   <li key={post.path}>
-                    <button className="post" title={`${post.title}\n${post.path}`} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
+                    <button ref={post.path === current ? active : undefined} className="post" title={`${post.title}\n${post.path}`} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
                       <span className="post-title">{post.title}</span>
                       {!post.draft && blocked.has(post.path) && <span className="tag-block">발행 막힘</span>}
                     </button>
@@ -76,6 +108,7 @@ export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, on
         })}
         {groups.length === 0 && <p className="empty">{posts.length ? "조건에 맞는 글이 없습니다." : "아직 글이 없습니다. 새 글을 만들어 시작하세요."}</p>}
       </div>
+      <SidebarSplitter />
     </nav>
   );
 }

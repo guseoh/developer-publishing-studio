@@ -1,7 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { type ChildProcess, spawn } from "node:child_process";
 import { test as base, expect, type Page } from "@playwright/test";
-import path from "node:path";
 import { createBlog, type Fixture, post, until } from "../fixtures/blog.ts";
 import { createRemote, type Remote } from "../fixtures/github.ts";
 
@@ -78,7 +77,7 @@ export const test = base.extend<{ onGitHub: boolean; remote: Remote | null; blog
     await studio.stop();
   },
   desk: async ({ page, blog, remote }, use) => {
-    const env = remote ? { PATH: `${remote.bin}${path.delimiter}${process.env.PATH}`, STUDIO_POLL_MS: "100" } : {};
+    const env = remote ? { ...await remote.cliEnvironment(), STUDIO_POLL_MS: "100" } : {};
     const studio = await startStudio(blog, [blog.root], env);
     await page.goto(studio.url);
     await page.getByRole("button", { name: "허용하고 열기" }).click();
