@@ -449,15 +449,25 @@ test("집중 모드에서 줄바꿈이 달라져도 읽던 문단과 복귀 위�
   await open("하나");
   const sheet = page.locator(".sheet");
   const top = () => sheet.evaluate((el) => {
-    const edge = el.getBoundingClientRect().top;
-    const line = [...el.querySelectorAll(".cm-line")].find((item) => item.getBoundingClientRect().bottom > edge)!;
+    const { top: edge, bottom } = el.getBoundingClientRect();
+    const line = [...el.querySelectorAll(".cm-line")].find((item) => {
+      const rect = item.getBoundingClientRect();
+      return rect.bottom > edge && rect.top < bottom;
+    });
+    // CodeMirror can still be rendering the new viewport after a scroll.
+    if (!line) return null;
     return { text: line.textContent, offset: Math.round(line.getBoundingClientRect().top - edge) };
   });
   await sheet.evaluate((el) => { el.scrollTop = 2300; });
-  await expect.poll(async () => (await top()).text).toMatch(/문단/);
-  const before = await top();
+  let before!: NonNullable<Awaited<ReturnType<typeof top>>>;
+  await expect.poll(async () => {
+    const position = await top();
+    if (position) before = position;
+    return position?.text ?? "";
+  }).toMatch(/^문단 \d+ /);
   await page.keyboard.press("Alt+3");
-  await expect.poll(async () => (await top()).text).toBe(before.text);
+  await expect(page.getByRole("button", { name: /집중 모드 종료/ })).toBeVisible();
+  await expect.poll(async () => (await top())?.text).toBe(before.text);
   await page.getByRole("button", { name: /집중 모드 종료/ }).click();
   await expect.poll(top).toEqual(before);
 });
