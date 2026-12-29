@@ -259,7 +259,10 @@ test("포맷은 바뀔 내용을 보여 준 뒤 적용한다", async ({ desk: { 
   await open("하나");
   await type("\n\n\n끝\n");
   await more(page, "포맷");
-  await page.getByRole("dialog", { name: "포맷 적용" }).getByRole("button", { name: "적용" }).click();
+  const format = page.getByRole("dialog", { name: "포맷 적용" });
+  await expect(format).toContainText("6줄 · 빈 줄 2개 삭제");
+  await expect(format).toContainText("다음 내용 · 끝");
+  await format.getByRole("button", { name: "적용" }).click();
   await expect.poll(() => readFile(blog.file("jpa/one.md"), "utf8")).toBe(`${post("하나")}\n끝\n`);
 });
 

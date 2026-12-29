@@ -99,7 +99,8 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
         {run.issues && <ul className="publish-issues">{run.issues.map((issue, index) => (
           <li key={index}><button className="problem" onClick={() => onIssue(issue)}>
             <span className={issue.severity === "block" ? "tag-block" : "tag-warn"}>{issue.severity === "block" ? "발행 막힘" : "주의"}</span>
-            <span>{issue.message}</span><span className="problem-place">{issue.file}:{issue.line}</span>
+            <span>{issue.fix === "format" ? "블로그 서식과 다릅니다. 눌러서 변경 내용을 확인하세요." : issue.message}</span>
+            <span className="problem-place">{issue.file}{issue.fix !== "format" && `:${issue.line}`}</span>
           </button></li>
         ))}</ul>}
         {run.issues?.some((issue) => issue.rule === "external-link") && <p className="hint">브라우저에서는 열리는 페이지라면 글의 "더 보기"에 있는 "외부 링크 확인"에서 예외로 둘 수 있습니다.</p>}

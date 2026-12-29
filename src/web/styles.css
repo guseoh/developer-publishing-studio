@@ -381,6 +381,11 @@ dialog footer button:not(.primary) { border-color: var(--control-border); }
 .publish-steps li:is([data-state="failed"], [data-state="waiting"])::before { border-color: var(--warn-line); background: var(--warn-line); }
 .publish .comparison { flex: none; height: 40vh; }
 .comparison .cm-editor { height: 100%; }
+.format-changes { overflow: auto; min-height: 0; list-style: none; padding: 0; }
+.format-changes li { padding: 12px; border-top: 1px solid var(--border); }
+.format-changes pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.format-changes pre span { display: block; padding: 6px; background: var(--surface); }
+.format-changes pre span + span { background: var(--surface-2); }
 .comparison { flex: 1; min-width: 0; min-height: 220px; height: 54vh; overflow: hidden; border: 1px solid var(--border); border-radius: 9px; }
 .comparison .cm-deletedChunk { padding-left: 10px; }
 .comparison .cm-collapsedLines { background: var(--surface-2); color: var(--ink); }

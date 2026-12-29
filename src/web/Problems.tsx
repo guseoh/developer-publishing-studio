@@ -13,10 +13,10 @@ export function Problems({ ref, check, posts, current, onGo, onFormat, onRetry, 
     <li key={`${issue.file}:${issue.line}:${issue.rule}:${issue.message}`}>
       <button className="problem" onClick={() => onGo(issue)}>
         <span className={issue.severity === "block" ? "tag-block" : "tag-warn"}>{issue.severity === "block" ? "발행 막힘" : "주의"}</span>
-        <span>{explain(issue)}</span>
-        <span className="problem-place">{showFile && `${issue.file} `}{lineLabel(issue.line, posts.find((entry) => entry.path === issue.file)?.infoLines)}</span>
+        <span>{issue.fix === "format" ? "블로그 서식과 다릅니다. 변경 위치와 내용을 확인하세요." : explain(issue)}</span>
+        <span className="problem-place">{showFile && issue.file}{issue.fix !== "format" && ` ${lineLabel(issue.line, posts.find((entry) => entry.path === issue.file)?.infoLines)}`}</span>
       </button>
-      {issue.fix === "format" && !showFile && <button onClick={onFormat}>포맷 적용</button>}
+      {issue.fix === "format" && !showFile && <button onClick={onFormat}>변경 확인</button>}
     </li>
   );
   return (
@@ -27,7 +27,7 @@ export function Problems({ ref, check, posts, current, onGo, onFormat, onRetry, 
       {mine.length === 0 && check.state === "done" && <p className="empty">이 글에는 문제가 없습니다.</p>}
       {([mine, others] as const).map((issues, index) => issues.length > 0 && (
         <div key={index}>
-          <h2>{index ? "다른 글" : "현재 글"}</h2>
+          <h2>{index ? "다른 글 · 각 글의 검사 결과" : "현재 글"}</h2>
           {(["block", "warn"] as const).map((severity) => {
             const group = issues.filter((issue) => issue.severity === severity);
             return group.length > 0 && <ul key={severity} aria-label={severity === "block" ? "발행 막힘" : "주의"}>

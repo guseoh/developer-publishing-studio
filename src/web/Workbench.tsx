@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import type { Issue, Library, PostSummary, StudioState } from "../shared/types.ts";
 import { api, listen } from "./api.ts";
 import { Comparison, Dialog, History } from "./Dialogs.tsx";
+import { FormatChanges } from "./FormatChanges.tsx";
 import { beforeClose, closeWindow } from "./app-window.ts";
 import type { Suggestions } from "./assist.ts";
 import { DocumentSession, type SaveState } from "./document-session.ts";
@@ -78,7 +79,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [save, setSave] = useState<SaveState>({ kind: "saved" });
   const [online, setOnline] = useState(true);
   const [notice, setNotice] = useState("");
-  const [dialog, setDialog] = useState<"conflict" | "new-post" | "new-series" | "shortcuts" | "close" | "outside" | { tool: "images" | "links"; post: string | null } | { formatted: string } | { history: "saves" | "commits"; first?: string } | null>(null);
+  const [dialog, setDialog] = useState<"conflict" | "new-post" | "new-series" | "shortcuts" | "close" | "outside" | { tool: "images" | "links"; post: string | null } | { formatted: string; before: string } | { history: "saves" | "commits"; first?: string } | null>(null);
   const [showList, setShowList] = useStored<boolean>("studio.list", true);
   const [showPreview, setShowPreview] = useStored<boolean>("studio.preview", true);
   const [expanded, setExpanded] = useState(false);
@@ -408,6 +409,11 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   }, [runs]);
 
   const go = (issue: Issue) => {
+    if (issue.fix === "format") {
+      if (issue.file === current) format();
+      else void openPost(issue.file).then(opened => { if (opened) format(); });
+      return;
+    }
     if (posts.some((entry) => entry.path === issue.file)) void openPost(issue.file, issue.line);
   };
   const restore = (source: string) => {
@@ -421,9 +427,12 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     refocus.current = true;
   };
   const format = () => {
-    api.format(editor.current?.text ?? text).then(({ source }) => {
-      if (source === text) setNotice("이미 포맷이 맞습니다.");
-      else setDialog({ formatted: source });
+    const before = editor.current?.text ?? text;
+    const sessionAtStart = session.current;
+    api.format(before).then(({ source }) => {
+      if (session.current !== sessionAtStart || editor.current?.text !== before) return;
+      if (source === before) setNotice("이미 포맷이 맞습니다.");
+      else setDialog({ formatted: source, before });
     }, (error: Error) => setNotice(error.message));
   };
   /** Opens what is going on with this post, or starts with checking it. */
@@ -915,10 +924,11 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         : <LinksDialog posts={posts} post={dialog.post} onOpen={leaveTool} onClose={() => setDialog(null)} />)}
       {typeof dialog === "object" && dialog && "formatted" in dialog && (
         <Dialog title="포맷 적용" onClose={() => setDialog(null)} actions={<>
-          <button className="primary" onClick={() => applyEdit(dialog.formatted)}>적용</button>
+          <button className="primary" disabled={text !== dialog.before} onClick={() => applyEdit(dialog.formatted)}>적용</button>
           <button onClick={() => setDialog(null)}>취소</button>
         </>}>
-          <Comparison before={text} after={dialog.formatted} />
+          {text !== dialog.before && <p role="alert">글이 변경되었습니다. 닫고 다시 포맷을 확인하세요.</p>}
+          <FormatChanges before={dialog.before} after={dialog.formatted} />
         </Dialog>
       )}
     </div>
