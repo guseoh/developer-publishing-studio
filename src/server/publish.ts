@@ -490,7 +490,7 @@ export class Publisher {
     delete entry.run.manual;
     const [title = "", ...rest] = run.commitMessage.split("\n");
     const files = run.files.map((file) => `- ${{ added: "추가", modified: "수정", deleted: "삭제" }[file.change]}: \`${file.path}\``);
-    const body = [rest.join("\n").trim(), files.join("\n"), "Developer Publishing Studio에서 발행했습니다."].filter(Boolean).join("\n\n");
+    const body = [rest.join("\n").trim(), files.join("\n"), "Inkit에서 발행했습니다."].filter(Boolean).join("\n\n");
     const pull = await github.findPull(entry.branch!) ?? await github.createPull(entry.branch!, entry.mainBranch, title, body);
     this.#update(entry, { step: "validate", state: "running", pull: { number: pull.number, url: pull.url } });
   }

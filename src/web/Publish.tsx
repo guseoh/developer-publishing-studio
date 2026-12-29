@@ -109,7 +109,7 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
         {reviewing && <>
           {run.preview && <div className="publish-preview">
             <a className="strong" href={run.preview.url} target="_blank" rel="noreferrer noopener">실제 페이지 미리보기</a>
-            <p className="hint">이 컴퓨터에서만 30분 동안 열립니다. 브라우저에서 화면 크기와 테마를 바꿔 확인할 수 있습니다. 외부 댓글·분석·이미지 요청은 차단됩니다.</p>
+            <p className="hint">이 컴퓨터에서만 {new Date(run.preview.expiresAt).toLocaleTimeString("ko")}까지 열립니다. 브라우저에서 화면 크기와 테마를 바꿔 확인할 수 있습니다. 외부 댓글·분석·이미지 요청은 차단됩니다.</p>
             <p className="hint">확인한 변경: <code>{run.preview.tree.slice(0, 12)}</code> · 승인 또는 취소하면 미리보기가 종료됩니다.</p>
           </div>}
           <label>커밋 메시지<textarea rows={message.includes("\n") ? 3 : 1} value={message} onChange={(event) => setMessage(event.target.value)} /></label>

@@ -1,4 +1,4 @@
-// Developer Publishing Studio for Windows: one window around the local Studio server.
+// Inkit for Windows: one window around the local Studio server.
 // Built on this computer by `npm run app` with the C# 5 compiler that is part of Windows.
 using System;
 using System.Diagnostics;
@@ -14,8 +14,8 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-[assembly: AssemblyTitle("Developer Publishing Studio")]
-[assembly: AssemblyProduct("Developer Publishing Studio")]
+[assembly: AssemblyTitle("Inkit")]
+[assembly: AssemblyProduct("Inkit")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 static class Program
@@ -63,13 +63,13 @@ sealed class StudioWindow : Form
     {
         this.data = data;
         boundsFile = Path.Combine(data, "window.txt");
-        Text = "Publishing Studio";
+        Text = "Inkit";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         AutoScaleMode = AutoScaleMode.None;
         MinimumSize = new Size(720, 480);
         RestoreBounds_();
         bool dark = SystemIsDark();
-        Paint_(dark ? "#1c1f24" : "#ffffff", dark);
+        Paint_(dark ? "#0a0a0a" : "#ffffff", dark);
 
         message.Dock = DockStyle.Fill;
         message.TextAlign = ContentAlignment.MiddleCenter;

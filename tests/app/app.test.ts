@@ -47,7 +47,16 @@ async function press(page: Page, pid: number, code: string, ...keys: number[]) {
   }
 }
 /** The node processes that belong to this test's Studio or its blog. */
-const servers = () => Number(powershell("@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'main.ts.*--app|render.mjs' }).Count"));
+function trackServers(pid: number) {
+  let server = 0;
+  return () => {
+    const processes = JSON.parse(powershell(`
+      $nodes = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'main.ts.*--app|render.mjs' } | Select-Object ProcessId, ParentProcessId)
+      ConvertTo-Json -InputObject $nodes -Compress`)) as { ProcessId: number; ParentProcessId: number }[];
+    server ||= processes.find(p => p.ParentProcessId === pid)?.ProcessId ?? 0;
+    return processes.filter(p => p.ParentProcessId === pid || (server && p.ParentProcessId === server)).length;
+  };
+}
 
 let blog: Fixture;
 let exe: string;
@@ -65,6 +74,7 @@ const open = () => {
 
 test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, timeout: 120_000 }, async () => {
   const app = open();
+  const servers = trackServers(app.child.pid!);
   let problem = "";
   try {
     const browser = await until(() => chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).catch((error: Error) => void (problem = error.message)), "앱 창이 열리지 않았습니다.", 40_000).catch((error: Error) => {
@@ -77,7 +87,7 @@ test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, t
     await page.getByRole("button", { name: "하나" }).click();
     await page.locator(".stage").getByText("본문입니다.").waitFor();
     const title = () => powershell(`(Get-Process -Id ${app.child.pid}).MainWindowTitle`);
-    await until(() => title() === "하나 - Publishing Studio", "창 제목이 글 제목을 따르지 않습니다.");
+    await until(() => title() === "하나 - Inkit", "창 제목이 글 제목을 따르지 않습니다.");
     picture("app");
 
     // A second start shows the open window instead of another one.
@@ -119,6 +129,7 @@ test("앱 창에서 쓰고, 닫으면 저장한 뒤 모두 끝난다", { skip, t
 
 test("앱이 강제로 끝나도 서버가 남지 않는다", { skip, timeout: 60_000 }, async () => {
   const app = open();
+  const servers = trackServers(app.child.pid!);
   await until(() => servers() > 0, "서버가 시작되지 않았습니다.", 30_000);
   app.child.kill();
   await app.exited;
@@ -134,5 +145,5 @@ test("바로가기는 앱을 자체 아이콘으로 연다", { skip }, async () 
   assert.equal(target.toLowerCase(), exe.toLowerCase());
   // The colour of the icon's background, which Node's or the default icon does not have.
   const colour = powershell("Add-Type -AssemblyName System.Drawing; $c = [Drawing.Icon]::ExtractAssociatedIcon($env:EXE).ToBitmap().GetPixel(16, 3); '{0:x2}{1:x2}{2:x2}' -f $c.R, $c.G, $c.B", { EXE: exe });
-  assert.equal(colour, "0a5f70");
+  assert.equal(colour, "111111");
 });

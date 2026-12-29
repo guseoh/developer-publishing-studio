@@ -1,3 +1,5 @@
+import { Palette, type Choice } from "./Palette.tsx";
+import { GitPanel } from "./GitPanel.tsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Issue, Library, PostSummary, StudioState } from "../shared/types.ts";
@@ -49,6 +51,15 @@ const SLASH: [CommandId, string, string][] = [
 type Props = { initial: StudioState; onReload: (state: StudioState) => void; onSwitch: () => void };
 
 export function Workbench({ initial, onReload, onSwitch }: Props) {
+  const [panel, setPanel] = useState<"빠른 열기" | "명령 팔레트" | "목차" | "탭 작업" | "Git" | "HEAD 비교" | "충돌 해결" | "줄 기록" | null>(null);
+  const [lineLog, setLineLog] = useState("");
+  const [tabTarget, setTabTarget] = useState("");
+  const [mobile, setMobile] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [base, setBase] = useState<{ path: string; source: string; branch: string }>();
+  const [changes, setChanges] = useState<number[]>([]);
+  const [inline, setInline] = useStored("studio.inlineBlame", false);
+  const [showChanges, setShowChanges] = useStored("studio.gitMarks", true);
   const [posts, setPosts] = useState<PostSummary[]>([]);
   const [check, setCheck] = useState(initial.check);
   const [runs, setRuns] = useState(initial.publish);
@@ -86,7 +97,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   const [minimap, setMinimap] = useStored<boolean | "auto">("studio.minimap", "auto");
   const [focused, setFocused] = useState(false);
   const focusPosition = useRef<ReadingPosition | null>(null);
-  const focusStart = useRef<{ position: ReadingPosition; text: string; scrollTop: number } | null>(null);
+  const focusStart = useRef<{ path: string | null; position: ReadingPosition; text: string; scrollTop: number } | null>(null);
   const [library, setLibrary] = useState(NO_LIBRARY);
   /** Images waiting for a name and a description, one dialog at a time. */
   /** The text before another program changed the open post. */
@@ -273,6 +284,12 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       event.preventDefault();
     };
     const keys = (event: globalThis.KeyboardEvent) => {
+      if (event.ctrlKey && !event.altKey && event.code === "KeyP" && !event.isComposing && !document.querySelector("dialog[open]")) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPanel(event.shiftKey ? "명령 팔레트" : "빠른 열기");
+        return;
+      }
       const shortcut = findShortcut(event);
       if (!shortcut || (shortcut.editor && !editor.current?.view.contentDOM.contains(event.target as Node))) return;
       if (shortcut.id === "quote" && !quoteKey) return;
@@ -319,7 +336,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     // Wrapping can put the same character on a different visual line. Keep the
     // original anchor for a round trip unless the reader moved or edited.
     const frame = requestAnimationFrame(() => {
-      if (sheet.current) focusStart.current = { position, text, scrollTop: sheet.current.scrollTop };
+      if (sheet.current) focusStart.current = { path: current, position, text, scrollTop: sheet.current.scrollTop };
     });
     return () => cancelAnimationFrame(frame);
   }, [focused]);
@@ -338,7 +355,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     return () => clearTimeout(timer);
   }, [notice]);
   useEffect(() => {
-    document.title = post ? `${post.title} - Publishing Studio` : "Publishing Studio";
+    document.title = post ? `${post.title} - Inkit` : "Inkit";
   }, [post?.title]);
   useEffect(() => {
     if (save.kind !== "conflict") setDialog((value) => (value === "conflict" ? null : value));
@@ -350,6 +367,22 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     if (refocus.current || document.activeElement === editor.current.view.contentDOM) editor.current.focus();
     refocus.current = false;
   }, [covered, showPreview]);
+
+  useEffect(() => {
+    if (!current) return;
+    let stale = false;
+    const update = () => api.base(current).then(result => {
+      if (!stale) setBase({ ...result, path: current });
+    }, () => { if (!stale) setBase(undefined); });
+    void update();
+    window.addEventListener("focus", update);
+    return () => { stale = true; window.removeEventListener("focus", update); };
+  }, [current, revision, runs]);
+  const original = base?.path === current ? base : undefined;
+  useEffect(() => {
+    const timer = setTimeout(() => setChanges(editor.current?.markChanges(showChanges ? original?.source : undefined) ?? []), 250);
+    return () => clearTimeout(timer);
+  }, [original, current, showChanges, text]);
 
   const headings = useMemo(() => findHeadings(text), [text]);
   const infoIssues = mine.filter((issue) => issue.rule === "frontmatter" && issue.severity === "block");
@@ -483,7 +516,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
       return;
     }
     const start = focusStart.current;
-    focusPosition.current = focused && start && start.text === text && start.scrollTop === sheet.current?.scrollTop
+    focusPosition.current = focused && start && start.path === current && start.text === text && start.scrollTop === sheet.current?.scrollTop
       ? start.position : editor.current.position();
     setFocused(!focused);
   };
@@ -577,6 +610,80 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     void openPost(path, line);
   };
   const newPost = () => setDialog("new-post");
+  const annotate = useCallback((line: number, label: string) => {
+    editor.current?.annotate(line, inline && !focused ? label : "");
+  }, [inline, focused]);
+  const showGit = async () => { if (await settle()) setPanel("Git"); };
+  const layout = (preview: boolean, phone = false) => {
+    if (focused) toggleFocus();
+    setExpanded(false);
+    setShowList(true);
+    setShowPreview(preview);
+    setMobile(phone);
+  };
+  const conflict = /^<<<<<<< [^\n]*\n([\s\S]*?)^=======\r?\n([\s\S]*?)^>>>>>>> [^\n]*(?:\n|$)/m.exec(text);
+  const ours = conflict?.[1]?.split(/^\|{7} /m)[0] ?? "";
+  const resolveConflict = async (value: string) => {
+    if (!current || !conflict) return;
+    try {
+      await api.keep(current, text);
+      if (session.current?.path !== current || session.current.text !== text) {
+        setNotice("글이 변경되었습니다. 다시 확인하세요.");
+        return;
+      }
+      applyEdit(text.slice(0, conflict.index) + value + text.slice(conflict.index + conflict[0].length));
+    } catch (error) {
+      setNotice((error as Error).message);
+    } finally { setPanel(null); }
+  };
+  const commands: Choice[] = [
+    { label: "빠른 열기", detail: "Ctrl+P", run: () => setPanel("빠른 열기") },
+    { label: "새 글", run: newPost },
+    { label: "Git 변경 사항", run: showGit },
+    { label: "단축키", run: () => setDialog("shortcuts") }
+  ];
+  if (current) {
+    commands.push(
+      { label: "편집기 목차", run: () => setPanel("목차") },
+      { label: "작성 레이아웃", run: () => layout(false) },
+      { label: "검토 레이아웃", run: () => layout(true) },
+      { label: "모바일 검토", run: () => layout(true, true) },
+      { label: "집중 모드 전환", detail: "Alt+3", run: toggleFocus },
+      { label: "포맷", run: format },
+      { label: "커밋 기록", run: () => setDialog({ history: "commits" }) },
+      { label: "저장 기록", run: () => setDialog({ history: "saves" }) }
+    );
+    if (conflict) commands.push({ label: "Git 충돌 해결", run: () => setPanel("충돌 해결") });
+    if (original) commands.push(
+      { label: inline ? "줄 끝 커밋 정보 숨기기" : "줄 끝 커밋 정보 표시", run: () => setInline(!inline) },
+      { label: "현재 줄 또는 선택 영역의 커밋 기록", run: async () => {
+        const range = editor.current?.headRange(original.source);
+        if (!range) return setNotice("커밋되지 않은 변경을 포함한 줄입니다.");
+        setLineLog("불러오는 중…");
+        setPanel("줄 기록");
+        try { setLineLog((await api.lines(current, range)).log || "이력이 없습니다."); }
+        catch (error) { setLineLog((error as Error).message); }
+      } },
+      { label: "HEAD와 비교", run: () => setPanel("HEAD 비교") },
+      { label: showChanges ? "Git 변경 표시 숨기기" : "Git 변경 표시 켜기", run: () => setShowChanges(!showChanges) }
+    );
+    if (changes.length) commands.push(
+      { label: "다음 변경", run: () => goTo(changes.find(n => n > line) ?? changes[0]!) },
+      { label: "이전 변경", run: () => goTo(changes.findLast(n => n < line) ?? changes.at(-1)!) }
+    );
+  }
+  const choices: Choice[] = panel === "빠른 열기" ? posts.map(post => ({
+    label: post.title, detail: post.path, run: () => void openPost(post.path, undefined, true)
+  })) : panel === "목차" ? headings.map(h => ({
+    label: h.text, detail: String(h.line), run: () => { setExpanded(false); goTo(h.line); }
+  })) : panel === "탭 작업" ? [
+    { label: pinned.includes(tabTarget) ? "탭 고정 해제" : "탭 고정", run: () => setPinned(pinned.includes(tabTarget) ? pinned.filter(p => p !== tabTarget) : [...pinned, tabTarget]) },
+    { label: "파일 경로 복사", run: () => void navigator.clipboard.writeText(tabTarget).catch(() => setNotice("복사할 수 없습니다.")) },
+    { label: "탭 닫기", run: () => void closeTab(tabTarget) },
+    { label: "오른쪽 탭 닫기", run: async () => {
+      if (await openPost(tabTarget)) forget(paths.slice(paths.indexOf(tabTarget) + 1).filter(p => !pinned.includes(p)));
+    } }
+  ] : commands;
   const switchBlog = () => {
     void Promise.resolve(session.current?.flush() ?? true).then((saved) => (saved ? onSwitch() : setNotice("저장하지 못한 내용이 있습니다.")));
   };
@@ -585,11 +692,18 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     <div className="workbench" data-list={showList} data-focus={focused}>
       {showList && <PostList
         posts={posts} current={current} issues={check.issues} blog={initial.project?.name ?? ""}
-        menu={[{ label: "이미지 관리", run: () => openTool("images", null) }, { label: "외부 링크 확인", run: () => openTool("links", null) }, { label: "단축키", run: () => setDialog("shortcuts") }, { label: "다른 블로그 열기", run: switchBlog }]}
+        menu={[{ label: "명령 팔레트", keys: "Ctrl+Shift+P", run: () => setPanel("명령 팔레트") }, { label: "Git 변경 사항", run: showGit }, { label: "이미지 관리", run: () => openTool("images", null) }, { label: "외부 링크 확인", run: () => openTool("links", null) }, { label: "단축키", run: () => setDialog("shortcuts") }, { label: "다른 블로그 열기", run: switchBlog }]}
         onOpen={(path) => void openPost(path)} onNew={newPost} onCollapse={() => setShowList(false)}
       />}
       <main className="main">
-        {openTabs.length > 0 && <Tabs posts={openTabs} current={current} pinned={pinned} onOpen={(path) => void openPost(path, undefined, true)} onClose={(path) => void closeTab(path)} />}
+        {openTabs.length > 0 && <Tabs dirty={save.kind !== "saved"} onNew={newPost}
+          onMenu={path => { setTabTarget(path); setPanel("탭 작업"); }}
+          onMove={(from, to) => {
+            if (!paths.includes(from) || pinned.includes(from) !== pinned.includes(to)) return;
+            const order = paths.filter(p => p !== from);
+            order.splice(paths.indexOf(to), 0, from);
+            setTabs([...order, ...tabs.filter(p => !paths.includes(p))]);
+          }} posts={openTabs} current={current} pinned={pinned} onOpen={(path) => void openPost(path, undefined, true)} onClose={(path) => void closeTab(path)} />}
         <div className="desk" data-preview={showPreview && current !== null} data-expanded={expanded}>
           <section className="writing" aria-label="편집" inert={expanded}>
             <header className="pane-head">
@@ -607,6 +721,9 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
                 <div className="pane-actions">
                   <button className="icon-button" aria-label="이미지 넣기" title="이미지 넣기" onClick={() => picker.current?.click()}><Icon name="image" /></button>
                   <Menu label="더 보기" items={[
+                    { label: "명령 팔레트", keys: "Ctrl+Shift+P", run: () => setPanel("명령 팔레트") },
+                    { label: "편집기 목차", run: () => setPanel("목차") },
+                    { label: "Git 변경 사항", run: showGit },
                     { label: "포맷", keys: keysOf("format"), run: format },
                     { label: "저장 기록", run: () => setDialog({ history: "saves" }) },
                     { label: "커밋 기록", run: () => setDialog({ history: "commits" }) },
@@ -667,7 +784,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
               <p>목록에서 글을 고르거나 새로 시작하세요.</p>
               <button className="primary" onClick={newPost}>새 글 쓰기</button>
             </div>}
-            {showProblems && current && <Problems ref={problems} check={check} posts={posts} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
+            {showProblems && !focused && current && <Problems ref={problems} check={check} posts={posts} current={current} onGo={go} onFormat={format} onClose={() => setShowProblems(false)} onRetry={() => void api.check().then(setCheck, (error: Error) => setNotice(error.message))} />}
             <div className="notices">
               {runs.map((run) => (
                 <button key={run.id} className="run" data-state={run.state} title={run.title} onClick={() => {
@@ -683,11 +800,13 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
               <span className="status-save" data-state={save.kind} title={savedAt ? `마지막 저장 ${savedAt}` : undefined}>
                 <Icon name={save.kind === "saved" ? "check" : save.kind === "error" || save.kind === "conflict" ? "alert" : "pending"} />{SAVE_LABEL[save.kind]}
               </span>
+              {conflict && <button className="tag-block" onClick={() => setPanel("충돌 해결")}>Git 충돌 해결</button>}
               <button className="problems-button" aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)}
                 data-state={check.state === "failed" ? "failed" : checking ? "checking" : blocked ? "block" : warnings ? "warn" : "done"}>
                 <Icon name={checking ? "pending" : mine.length || check.state === "failed" ? "alert" : "check"} />{issueLabel}
               </button>
-              <LineCommit key={current} post={current} text={text} line={line} version={runs.filter((entry) => entry.state === "done").length} onOpen={(first) => setDialog({ history: "commits", first })} />
+              {!focused && <button className="branch" title="Git 변경 사항" onClick={showGit}>⑂ {original?.branch || "Git"}</button>}
+              <LineCommit annotate={annotate} key={current + revision} post={current} text={text} line={line} version={runs.filter((entry) => entry.state === "done").length} onOpen={(first) => setDialog({ history: "commits", first })} />
               <span className="status-details">{stats.minutes}분 읽기 · 이미지 {stats.images} · {Math.max(1, line - stats.info)}줄 {column}열</span>
               <span className="status-letters">{stats.letters.toLocaleString("ko")}자</span>
             </footer>}
@@ -697,7 +816,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
             <PreviewPane
               key={current}
               post={current} text={text} online={online} headings={headings} sheet={sheet} topLine={() => editor.current?.topLine ?? 1}
-              expanded={expanded} onExpand={() => setExpanded(!expanded)} onClose={() => {
+              mobile={mobile} setMobile={setMobile} expanded={expanded} onExpand={() => setExpanded(!expanded)} onClose={() => {
                 setExpanded(false);
                 setShowPreview(false);
                 refocus.current = true;
@@ -707,6 +826,22 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
           </>}
         </div>
       </main>
+
+      {panel === "Git" ? <GitPanel close={() => setPanel(null)} refresh={() => setRevision(v => v + 1)}
+        open={path => { setPanel(null); void openPost(path, undefined, true); }} />
+        : panel === "줄 기록" ? <Dialog title="줄별 커밋 기록" onClose={() => setPanel(null)} actions={<button onClick={() => setPanel(null)}>닫기</button>}>
+          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{lineLog}</pre>
+        </Dialog> : panel === "충돌 해결" && conflict ? <Dialog title="Git 충돌 해결" onClose={() => setPanel(null)} actions={<>
+          <button onClick={() => void resolveConflict(ours)}>현재 변경 유지</button>
+          <button onClick={() => void resolveConflict(conflict[2]!)}>들어오는 변경 유지</button>
+          <button onClick={() => void resolveConflict(ours + conflict[2]!)}>둘 다 유지</button>
+          <button onClick={() => setPanel(null)}>취소</button>
+        </>}>
+          <p>첫 번째 충돌을 비교합니다. 모든 충돌을 해결한 뒤 Git에서 스테이징하세요.</p>
+          <Comparison before={ours} after={conflict[2]!} />
+        </Dialog> : panel === "HEAD 비교" ? <Dialog title="HEAD와 비교" onClose={() => setPanel(null)} actions={<button onClick={() => setPanel(null)}>닫기</button>}>
+          {original && <Comparison before={original.source} after={text} />}
+        </Dialog> : panel && <Palette key={panel} title={panel} items={choices} close={() => setPanel(null)} />}
 
       {shownRun && <PublishSheet
         key={shownRun.id} run={shownRun} onClose={() => setShown(null)} onPrepare={() => void publish(shownRun.post, true)}

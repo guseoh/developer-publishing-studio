@@ -1,3 +1,4 @@
+import { sourceControl } from "./source-control.ts";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
@@ -68,6 +69,21 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
   app.post<{ Body: { fingerprint: string } }>("/api/project/trust", { schema: body({ fingerprint: text(128) }) }, async (request) => {
     await studio.trust(request.body.fingerprint);
     return studio.state();
+  });
+
+  let gitBusy = false;
+  app.post<{ Body: { action: string; value: string; version: string } }>("/api/git", {
+    schema: body({ action: text(20), value: text(4096), version: text(64) })
+  }, async (request) => {
+    const workspace = studio.workspace;
+    const write = !["status", "index", "diff", "base", "lines"].includes(request.body.action);
+    if (gitBusy || (write && workspace.publisher.runs.some(run => !["failed", "done"].includes(run.state)))) {
+      throw new StudioError(409, "git", "진행 중인 Git 작업이나 발행 검토를 먼저 마쳐 주세요.");
+    }
+    if (!write) return sourceControl(workspace.project, request.body);
+    gitBusy = true;
+    try { return await sourceControl(workspace.project, request.body); }
+    finally { gitBusy = false; }
   });
 
   app.get("/api/library", () => readLibrary(studio.workspace.project));
@@ -161,7 +177,10 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
     return studio.workspace.checks.status;
   });
 
-  app.post<{ Body: { post: string } }>("/api/publish", { schema: body({ post: text(300) }) }, (request) => studio.workspace.publisher.prepare(request.body.post));
+  app.post<{ Body: { post: string } }>("/api/publish", { schema: body({ post: text(300) }) }, (request) => {
+    if (gitBusy) throw new StudioError(409, "git", "Git 작업이 끝나면 다시 시도하세요.");
+    return studio.workspace.publisher.prepare(request.body.post);
+  });
 
   app.post<{ Params: { id: string }; Body: { message: string; previewId: string } }>("/api/publish/:id/approve", { schema: body({ message: text(2000), previewId: text(128) }) },
     (request) => studio.workspace.publisher.approve(request.params.id, request.body.message, request.body.previewId));

@@ -32,13 +32,6 @@ export function Icon({ name }: { name: IconName }) {
   );
 }
 
-/** The app's mark: the first letter of 글, with the cursor waiting after it. */
 export function Mark({ size = 20 }: { size?: number }) {
-  return (
-    <svg className="mark" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <rect width="64" height="64" rx="15" fill="#0a5f70" />
-      <path d="M15 20h21v9c0 9-4 14.5-11 18" fill="none" stroke="#fff" strokeWidth="7.5" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M49 16v32" fill="none" stroke="#7fe3f0" strokeWidth="6" strokeLinecap="round" />
-    </svg>
-  );
+  return <img className="mark" src="/favicon.svg" width={size} height={size} alt="" />;
 }

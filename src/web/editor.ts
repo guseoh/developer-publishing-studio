@@ -1,3 +1,5 @@
+import { Chunk } from "@codemirror/merge";
+import { Text } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, historyField, indentLess, indentMore } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -163,6 +165,50 @@ export class MarkdownEditor {
   readonly view: EditorView;
 
   readonly #sheet: HTMLElement;
+  readonly #annotation = new Compartment();
+
+  annotate(line: number, label: string) {
+    const doc = this.view.state.doc;
+    const mark = label && line > 0 && line <= doc.lines
+      ? [Decoration.line({ attributes: { "data-author": label } }).range(doc.line(line).from)] : [];
+    this.view.dispatch({ effects: this.#annotation.reconfigure(EditorView.decorations.of(Decoration.set(mark))) });
+  }
+
+  readonly #changes = new Compartment();
+
+  headRange(source: string): string | null {
+    const { doc, selection } = this.view.state;
+    const { from, to } = selection.main;
+    const first = doc.lineAt(from);
+    const last = doc.lineAt(Math.max(from, to - 1));
+    const base = Text.of(source.split(/\r?\n/));
+    let offset = 0;
+    for (const chunk of Chunk.build(base, doc)) {
+      if (chunk.fromB > last.to) break;
+      if (chunk.toB > first.from) return null;
+      offset = chunk.toA - chunk.toB;
+    }
+    return [base.lineAt(first.from + offset).number, base.lineAt(last.from + offset).number].join(",");
+  }
+
+  markChanges(source?: string): number[] {
+    const { doc } = this.view.state;
+    const chunks = source === undefined ? [] : Chunk.build(Text.of(source.split(/\r?\n/)), doc);
+    const decorations = [];
+    const lines = [];
+    for (const chunk of chunks) {
+      const first = doc.lineAt(Math.min(doc.length, chunk.fromB)).number;
+      const last = doc.lineAt(Math.min(doc.length, Math.max(chunk.fromB, chunk.toB - 1))).number;
+      lines.push(first);
+      const kind = chunk.fromB === chunk.toB ? "removed" : chunk.fromA === chunk.toA ? "added" : "modified";
+      for (let n = first; n <= last; n++) {
+        decorations.push(Decoration.line({ class: "git-" + kind }).range(doc.line(n).from));
+      }
+    }
+    this.view.dispatch({ effects: this.#changes.reconfigure(EditorView.decorations.of(Decoration.set(decorations))) });
+    return lines;
+  }
+
   readonly #marks = new Compartment();
   #minimap: Minimap | null = null;
 
@@ -170,7 +216,7 @@ export class MarkdownEditor {
   constructor(sheet: HTMLElement, parent: HTMLElement, source: string, left: Left | undefined, { onEdit, onLine, onFiles, suggestions }: Hooks) {
     this.#sheet = sheet;
     const extensions = [
-      baseExtensions, onSheet, hiddenInfo, this.#marks.of([]), history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
+      baseExtensions, onSheet, hiddenInfo, this.#annotation.of([]), this.#changes.of([]), this.#marks.of([]), history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
       highlightSelectionMatches(), search({ top: true }), lintGutter(), indentUnit.of("  "), assist(suggestions),
       Prec.highest(keymap.of([{ key: "Enter", run: endQuote }])),
       keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, { key: "Tab", run: indentItem, shift: indentLess }]),

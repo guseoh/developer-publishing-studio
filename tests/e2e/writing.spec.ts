@@ -131,7 +131,7 @@ test("미리보기는 저장을 기다리지 않고, 바뀐 곳만 다시 그린
   await expect(stage.getByText("첫 문단")).toBeInViewport();
 
   await type("\n\n해석 불가");
-  await expect(page.getByRole("region", { name: "미리보기" }).getByRole("status")).toHaveText("잘못된 문법입니다.");
+  await expect(page.getByRole("region", { name: "미리보기" }).getByRole("status")).toContainText("잘못된 문법입니다.");
   await expect(stage).toContainText("끝 문장");
   for (let index = 0; index < 5; index += 1) await page.keyboard.press("Backspace");
   await expect(page.getByRole("region", { name: "미리보기" }).getByRole("status")).toHaveCount(0);
@@ -526,11 +526,11 @@ test("어두운 화면에서 본문과 탐색 영역, 현재 글을 구분할 �
   await open("하나");
   await page.mouse.move(0, 0);
   const colors = (selector: string) => page.locator(selector).first().evaluate((element) => getComputedStyle(element).color);
-  await expect.poll(() => colors(".sheet .cm-line >> text=본문입니다")).toBe("rgb(230, 233, 239)");
-  await expect.poll(() => colors(".stage article p")).toBe("rgb(230, 233, 239)");
-  await expect(page.locator(".posts")).toHaveCSS("background-color", "rgb(28, 32, 38)");
-  await expect(page.locator(".post[aria-current]")).toHaveCSS("background-color", "rgb(32, 59, 68)");
-  await expect(page.locator(".tabs")).toHaveCSS("background-color", "rgb(37, 42, 50)");
-  await expect(page.locator('.tab[data-current="true"]')).toHaveCSS("background-color", "rgb(21, 23, 26)");
+  await expect.poll(() => colors(".sheet .cm-line >> text=본문입니다")).toBe("rgb(255, 255, 255)");
+  await expect.poll(() => colors(".stage article p")).toBe("rgb(255, 255, 255)");
+  await expect(page.locator(".posts")).toHaveCSS("background-color", "rgb(24, 24, 24)");
+  await expect(page.locator(".post[aria-current]")).toHaveCSS("background-color", "rgb(48, 48, 48)");
+  await expect(page.locator(".tabs")).toHaveCSS("background-color", "rgb(10, 10, 10)");
+  await expect(page.locator('.tab[data-current="true"]')).toHaveCSS("background-color", "rgb(41, 41, 41)");
   expect(await violations(page)).toEqual([]);
 });

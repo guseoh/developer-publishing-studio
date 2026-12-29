@@ -58,7 +58,7 @@ try {
   console.error((error as Error).message);
 }
 
-console.log(`\nDeveloper Publishing Studio\n  ${address}\n\n끝내려면 Ctrl+C를 누르세요.`);
+console.log(`\nInkit\n  ${address}\n\n끝내려면 Ctrl+C를 누르세요.`);
 if (!values["no-open"]) openBrowser(address);
 
 /** Rebuilds the screen after an update, so `npm start` is the only command to know. */

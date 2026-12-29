@@ -67,3 +67,25 @@ test("전체 기록이 없으면 알리고, 오래된 줄의 커밋을 목록에
   await expect(dialog).toContainText("git fetch --unshallow");
   expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations.map((violation) => violation.id)).toEqual([]);
 });
+
+test("빠른 열기와 명령 팔레트에서 Git 비교 및 스테이징으로 이동한다", async ({ desk: { page, blog }, remote }) => {
+  test.setTimeout(90_000);
+  await writeFile(blog.file("jpa/one.md"), post("하나", "## 확인\n\n고친 문장"));
+  await page.keyboard.press("Control+p");
+  await page.getByRole("searchbox", { name: "빠른 열기 검색" }).fill("one.md");
+  await expect(page.getByRole("dialog").getByRole("button", { name: /jpa\/one.md/ })).toBeVisible();
+  await page.getByRole("searchbox", { name: "빠른 열기 검색" }).press("Enter");
+  await expect(page.locator(".sheet .cm-content")).toContainText("고친 문장");
+  await expect(page.locator(".sheet .git-modified, .sheet .git-added").first()).toBeVisible();
+  await page.keyboard.press("Control+Shift+p");
+  await page.getByRole("button", { name: "HEAD와 비교" }).click();
+  await expect(page.locator(".comparison")).toContainText("고친 문장");
+  await page.keyboard.press("Escape");
+  await page.locator(".branch").click();
+  const dialog = page.getByRole("dialog", { name: "Git 변경 사항" });
+  await dialog.getByRole("button", { name: /one.md/ }).click();
+  await expect(dialog.locator("pre")).toContainText("+고친 문장");
+  await dialog.getByRole("button", { name: "스테이징", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "스테이징 취소" })).toBeVisible({ timeout: 20000 });
+  expect(remote!.git("diff", "--cached", "--name-only")).toContain("jpa/one.md");
+});

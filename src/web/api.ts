@@ -32,7 +32,16 @@ const encode = (path: string) => path.split("/").map(encodeURIComponent).join("/
 
 export const imageUrl = (image: string) => `/api/images/${encode(image)}`;
 
+export type GitStatus = {
+  branch: string; version: string; prefix: string; header: string;
+  files: { path: string; state: string; conflict: boolean }[];
+  branches?: string[]; log?: string; diff?: string;
+};
+
 export const api = {
+  lines: (value: string, version: string) => request<{ log: string }>("POST", "/api/git", { action: "lines", value, version }),
+  base: (value: string) => request<{ branch: string; source: string }>("POST", "/api/git", { action: "base", value, version: "" }),
+  git: (action: string, value = "", version = "") => request<GitStatus>("POST", "/api/git", { action, value, version }),
   state: () => request<StudioState>("GET", "/api/state"),
   open: (path: string) => request<StudioState>("POST", "/api/project", { path }),
   trust: (fingerprint: string) => request<StudioState>("POST", "/api/project/trust", { fingerprint }),

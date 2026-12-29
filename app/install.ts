@@ -13,7 +13,7 @@ import { dataDirectory } from "../src/server/files.ts";
 const run = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.env.SystemRoot ?? "C:\\Windows";
-const NAME = "Developer Publishing Studio";
+const NAME = "Inkit";
 const WEBVIEW = {
   url: "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg",
   sha256: "ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b",

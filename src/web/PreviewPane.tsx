@@ -19,16 +19,17 @@ type Props = {
   onHeading: (heading: Heading) => void;
   onLink: (href: string) => void;
   expanded: boolean;
+  mobile: boolean; setMobile: (value: boolean) => void;
   onExpand: () => void;
   onClose: () => void;
 };
 
 /** What is being written, rendered with the blog's own Markdown plugins. */
-export function PreviewPane({ post, text, online, headings, sheet, topLine, onHeading, onLink, expanded, onExpand, onClose }: Props) {
+export function PreviewPane({ post, text, online, headings, sheet, topLine, onHeading, onLink, expanded, onExpand, onClose, mobile, setMobile }: Props) {
   const [problem, setProblem] = useState("");
+  const [phoneWidth, setPhoneWidth] = useStored("studio.phoneWidth", 390);
   const [sync, setSync] = useStored("studio.previewSync", true);
   const [wrap, setWrap] = useStored("studio.previewWrap", false);
-  const [mobile, setMobile] = useState(false);
   const [active, setActive] = useState<number>();
   const [image, setImage] = useState<{ src: string; alt: string } | null>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -67,7 +68,7 @@ export function PreviewPane({ post, text, online, headings, sheet, topLine, onHe
     view.current?.restore(reading.current);
     reading.current = null;
     setActive(view.current?.currentHeading());
-  }, [expanded, wrap, mobile]);
+  }, [expanded, wrap, mobile, phoneWidth]);
 
   function changeLayout(change: () => void) {
     reading.current = view.current?.position() ?? null;
@@ -117,15 +118,18 @@ export function PreviewPane({ post, text, online, headings, sheet, topLine, onHe
             stage.current?.focus({ preventScroll: true });
           }
         }))}><Icon name="outline" /></Menu>}
+        {mobile && <select aria-label="모바일 폭" value={phoneWidth} onChange={event => changeLayout(() => setPhoneWidth(Number(event.target.value)))}>
+          {[360, 390, 430].map(width => <option key={width} value={width}>{width}px</option>)}
+        </select>}
         <button className="icon-button" aria-label="코드 줄바꿈" title="코드 줄바꿈" aria-pressed={wrap} onClick={() => changeLayout(() => setWrap(!wrap))}><Icon name="wrap" /></button>
-        <button className="icon-button" aria-label="모바일 본문 폭" title="모바일 본문 폭 390px" aria-pressed={mobile} onClick={() => changeLayout(() => setMobile(!mobile))}><Icon name="phone" /></button>
+        <button className="icon-button" aria-label="모바일 본문 폭" title={"모바일 본문 폭 " + phoneWidth + "px"} aria-pressed={mobile} onClick={() => changeLayout(() => setMobile(!mobile))}><Icon name="phone" /></button>
         <button className="icon-button" aria-label={expanded ? "분할 복귀" : "미리보기 확대"} title={expanded ? "분할 복귀" : "미리보기 확대"} onClick={() => changeLayout(onExpand)}><Icon name={expanded ? "shrink" : "expand"} /></button>
         <button className="icon-button" aria-label="미리보기 닫기" title="미리보기 닫기" onClick={onClose}><Icon name="close" /></button>
       </header>
-      {problem && <p className="preview-problem" role="status">{problem}</p>}
+      {problem && <p className="preview-problem" role="status">{problem} · 미리보기가 최신 내용과 다를 수 있습니다.</p>}
       <div className="stage" ref={stage} tabIndex={0}>
         {empty && <p className="preview-empty">본문을 쓰면 여기에 보입니다.</p>}
-        <div ref={host} />
+        <div ref={host} style={mobile ? { maxWidth: phoneWidth } : undefined} />
       </div>
       {image && <Dialog title={image.alt || "이미지 확대"} onClose={() => setImage(null)} actions={<button onClick={() => setImage(null)}>닫기</button>}>
         <img className="preview-image" src={image.src} alt={image.alt} />
