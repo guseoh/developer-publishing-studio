@@ -129,6 +129,10 @@ test("새로고침해도 발행 상태가 남고, 검사 실패는 고쳐서 같
   await sheet.getByRole("button", { name: "발행하기" }).click();
   await expect(sheet.getByRole("heading", { name: "발행했습니다" })).toBeVisible();
   expect(remote!.state().pulls).toHaveLength(1);
+  // A successful post leaves the attention filter once the list catches up.
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await list.getByRole("button", { name: /^전체 / }).click();
   await expect(list.getByRole("link", { name: "둘 공개 글 열기" })).toHaveAttribute("href", /\/blog\/security\/two\//);
 });
 
