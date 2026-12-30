@@ -125,7 +125,13 @@ export function PublishSheet({ run, onClose, onPrepare, onIssue }: Props) {
 }
 
 function Files({ run }: { run: PublishRun }) {
-  return <ul className="publish-files" aria-label="발행할 파일">{run.files.map((file) => <li key={file.path}><span className="tag-draft">{CHANGES[file.change]}</span><span className="mono">{file.path}</span></li>)}</ul>;
+  return <ul className="publish-files" aria-label="발행할 파일">{run.files.map((file) => (
+    <li key={file.path}>
+      <span className="tag-draft">{CHANGES[file.change]}</span>
+      <span className="mono">{file.path}</span>
+      {file.reason && <span className="hint">{file.reason}</span>}
+    </li>
+  ))}</ul>;
 }
 
 function Steps({ run }: { run: PublishRun }) {

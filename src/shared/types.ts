@@ -14,6 +14,8 @@ export type PostSummary = {
   category: string;
   date: string;
   draft: boolean;
+  publication?: "changed" | "sync" | "unknown";
+  comparedAt?: number;
   tags: string[];
   series?: string;
   chapter?: number;
@@ -129,7 +131,7 @@ export type PublishRun = {
   log?: string;
   issues?: Issue[];
   link?: { label: string; url: string };
-  files: { path: string; change: "added" | "modified" | "deleted" }[];
+  files: { path: string; change: "added" | "modified" | "deleted"; reason?: string }[];
   commitMessage: string;
   /** The branch is on GitHub and not merged, so it stays there unless Studio removes it. */
   pushed?: true;

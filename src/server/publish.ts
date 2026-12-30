@@ -11,6 +11,7 @@ import { StudioError } from "./errors.ts";
 import { writeAtomic } from "./files.ts";
 import { type Blobs, Git } from "./git.ts";
 import { GitHub, GitHubError, type Pull } from "./github.ts";
+import { postDefinitions } from "./library.ts";
 import type { Links } from "./links.ts";
 import { type PostStore, readSummary } from "./posts.ts";
 import { lastLines } from "./process.ts";
@@ -81,6 +82,23 @@ export class Publisher {
     return this.#stored.entries.map((entry) => entry.run);
   }
 
+  async listPosts() {
+    const posts = await this.#posts.list();
+    if (!this.#project.publish) return posts;
+    const { contentPrefix } = this.#project;
+    const branch = this.#stored.entries.find(entry => entry.mainBranch)?.mainBranch;
+    const changes = await this.#git.postChanges(contentPrefix, branch).catch(() => null);
+    const comparedAt = Date.now();
+    for (const post of posts) {
+      if (post.draft) continue;
+      const file = contentPrefix + post.path;
+      if (!changes?.local) post.publication = "unknown";
+      else if (changes.different.has(file)) post.publication = changes.local.has(file) ? "changed" : "sync";
+      if (changes) post.comparedAt = comparedAt;
+    }
+    return posts;
+  }
+
   /** Picks up what was going on when Studio was closed. */
   async start(): Promise<void> {
     this.#stored = await readFile(this.#file, "utf8").then((text) => JSON.parse(text) as Stored, () => this.#stored);
@@ -93,6 +111,7 @@ export class Publisher {
       delete entry.run.preview;
       await this.#removeCheckout(entry);
       const { run } = entry;
+      if (run.state === "failed" && !entry.commit) continue;
       if (!entry.commit) this.#drop(entry);
       else if (["check", "build"].includes(run.step)) this.#notUpdated(entry);
       else if (run.step === "push" && run.state === "running") {
@@ -129,7 +148,7 @@ export class Publisher {
     const entry: Entry = again ?? { run: { id, post, title, step: "check", state: "running", files: [], commitMessage: "", notes: [] }, mainBranch: "", base: "", tree: "", blobs: [], local: [] };
     if (!again) this.#stored.entries.push(entry);
     delete entry.run.preview;
-    this.#update(entry, { step: "check", state: "running", title, notes: [] });
+    this.#update(entry, { step: "check", state: "running", title, notes: [], files: [] });
     this.#start(entry, async (signal) => {
       if (existing) await this.#removePreview(existing);
       signal.throwIfAborted();
@@ -245,9 +264,12 @@ export class Publisher {
     await this.#git.checkAuthor();
     entry.mainBranch = await this.#git.defaultBranch(signal);
     entry.base = await this.#git.fetch(entry.mainBranch, signal);
-    const { before, removedLine } = await this.#collect(entry);
+    const { before, removedLine, reasons } = await this.#collect(entry);
     signal.throwIfAborted();
-    const files: PublishRun["files"] = entry.blobs.map(([file, blob]) => ({ path: file, change: !blob ? "deleted" : before.has(file) ? "modified" : "added" }));
+    const files: PublishRun["files"] = entry.blobs.map(([file, blob]) => ({
+      path: file, change: !blob ? "deleted" : before.has(file) ? "modified" : "added",
+      reason: reasons.get(file) ?? "본문에서 참조"
+    }));
     const isNew = !before.has(this.#project.contentPrefix + run.post);
     this.#update(entry, { step: "check", state: "running", files, commitMessage: `post: ${run.title}${isNew ? "" : " 수정"}` });
 
@@ -317,7 +339,7 @@ export class Publisher {
   }
 
   /** Decides which files belong to this post. `before` is what the main branch has now. */
-  async #collect(entry: Entry): Promise<{ before: Map<string, string>; removedLine: number }> {
+  async #collect(entry: Entry) {
     const { contentPrefix, files: special } = this.#project;
     const { paths } = this.#publish;
     const post = contentPrefix + entry.run.post;
@@ -326,15 +348,17 @@ export class Publisher {
     const head = "HEAD";
     const start = await this.#git.mergeBase(head, entry.base) ?? head;
     const [base, ...known] = await Promise.all([entry.base, start, head].map((commit) => this.#git.files(commit, paths)));
-    const raw = decode(await readFile(path.join(this.#project.root, post)));
+    const bytes = await readFile(path.join(this.#project.root, post));
+    const raw = decode(bytes);
     const source = toEditorText(raw);
-    const { draft, series } = readSummary(source, entry.run.post);
+    const { draft, series, tags } = readSummary(source, entry.run.post);
+    const reasons = new Map([[post, "발행할 글"]]);
     const text = draft ? setField(source, "draft", undefined) : source;
 
     const before = base!.get(post);
     const previous = before ? toEditorText(await this.#git.read(before)) : "";
     const wanted: Blobs = new Map([[post, await this.#git.store(post, Buffer.from(restoreFormat(raw, text), "utf8"))]]);
-    const local: Blobs = new Map([[post, await this.#localBlob(post)]]);
+    const local: Blobs = new Map([[post, await this.#git.store(post, bytes)]]);
     const add = async (file: string) => {
       const blob = await this.#localBlob(file);
       wanted.set(file, blob);
@@ -349,18 +373,40 @@ export class Publisher {
     for (const file of gone) {
       const { posts, renamed, keep } = await this.#othersUsing(file, post, base!, onDisk, used);
       if (renamed) await add(renamed);
-      if (!keep) await add(file);
+      if (!keep) {
+        await add(file);
+        reasons.set(file, "이전 이미지 제거");
+      }
       for (const [other, blob] of posts) {
         wanted.set(other, blob);
         carried.add(other);
+        reasons.set(other, "공유 이미지 경로 수정");
       }
     }
     if (carried.size) this.#note(entry, `이미지 이름이 바뀌어, 같은 이미지를 쓰는 다른 글 ${carried.size}개의 이미지 주소도 함께 고칩니다. 그 글의 다른 수정은 올라가지 않습니다.`);
 
-    const seriesFile = special.series && path.relative(this.#project.root, special.series).split(path.sep).join("/");
     for (const file of new Set([...base!.keys(), ...await this.#git.workingFiles(paths)])) {
       if (file.endsWith(".md")) continue;
-      if (file.startsWith(contentPrefix) ? used.has(file) : file !== seriesFile || series !== undefined) await add(file);
+      if (file.startsWith(contentPrefix)) {
+        if (used.has(file)) await add(file);
+        continue;
+      }
+      const remote = base!.get(file);
+      const blob = await this.#localBlob(file);
+      if (blob === (remote ?? null)) continue;
+      const versions = [...known.map(files => files.get(file) ?? null), this.#stored.published[file] ?? null];
+      if (!versions.includes(remote ?? null) && versions.includes(blob)) continue;
+      const kind = (["series", "tags"] as const).find(name =>
+        special[name] && path.relative(this.#project.root, special[name]!).split(path.sep).join("/") === file);
+      if (!kind) throw new StudioError(409, "definitions", `${file}의 변경 범위를 확인할 수 없습니다. 별도로 검토하세요.`);
+      const refs = kind === "tags" ? tags : series ? [series] : [];
+      const original = remote ? await this.#git.read(remote) : "[]\n";
+      const result = postDefinitions(file, kind, refs, original, blob ? await this.#git.read(blob) : "[]");
+      if (result.excluded.length) this.#note(entry, `${file}에서 제외한 항목 ${result.excluded.length}개 · ${result.excluded.slice(0, 5).join(", ")}`);
+      if (!result.included.length) continue;
+      local.set(file, blob);
+      wanted.set(file, await this.#git.store(file, Buffer.from(result.content)));
+      reasons.set(file, `새 ${kind === "tags" ? "태그" : "시리즈"} · ${result.included.join(", ")}`);
     }
     for (const [file, blob] of [...wanted]) {
       const remote = base!.get(file) ?? null;
@@ -384,7 +430,7 @@ export class Publisher {
     entry.blobs = [...wanted];
     entry.local = [...local];
     const lines = text.split("\n");
-    return { before: base!, removedLine: draft ? source.split("\n").findIndex((line, index) => line !== lines[index]) + 1 : 0 };
+    return { before: base!, reasons, removedLine: draft ? source.split("\n").findIndex((line, index) => line !== lines[index]) + 1 : 0 };
   }
 
   /** The files a post refers to, out of `files`. All paths start at the repository. */

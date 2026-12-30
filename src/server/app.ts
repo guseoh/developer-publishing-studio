@@ -88,7 +88,7 @@ export function createApp({ studio, port, webDir, token = randomBytes(24).toStri
 
   app.get("/api/library", () => readLibrary(studio.workspace.project));
 
-  app.get("/api/posts", () => studio.workspace.posts.list());
+  app.get("/api/posts", () => studio.workspace.publisher.listPosts());
 
   app.post<{ Body: { path: string; title: string; category: string } }>("/api/posts", {
     schema: body({ path: text(300), title: text(300), category: text(100) })

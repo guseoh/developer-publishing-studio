@@ -105,7 +105,9 @@ kbd { padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; bac
 .group[data-current="true"] { color: var(--accent-strong); }
 .group-count { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
 .post { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; width: 100%; padding: 5px 8px 5px 28px; font-size: 13.5px; text-align: left; }
-.post:has(.tag-block) { flex-wrap: wrap; }
+.posts-row, .posts-row .choice, .post:has(.tag-block, .tag-warn) { flex-wrap: wrap; }
+.post-action { display: block; margin: 0 8px 4px 28px; color: var(--accent); font-size: 12px; text-decoration: underline; }
+.publish-files li { flex-wrap: wrap; }
 .post .tag-block { margin-left: auto; }
 .post-title { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
 .post[aria-current] { background: var(--selected); color: var(--heading); font-weight: 650; box-shadow: inset 3px 0 var(--accent); }

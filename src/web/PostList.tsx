@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Issue, PostSummary } from "../shared/types.ts";
+import type { Issue, PostSummary, PublishRun } from "../shared/types.ts";
+import { describeRun } from "./Publish.tsx";
 import { Icon, Mark } from "./Icon.tsx";
 import { Menu, type MenuItem } from "./Menu.tsx";
 import { keysOf } from "./shortcuts.ts";
@@ -8,6 +9,8 @@ import { useStored } from "./stored.ts";
 
 type Props = {
   posts: PostSummary[];
+  runs: PublishRun[];
+  onRun: (id: string) => void;
   current: string | null;
   issues: Issue[];
   blog: string;
@@ -17,9 +20,11 @@ type Props = {
   onCollapse: () => void;
 };
 
-export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, onCollapse }: Props) {
+const labels = { changed: "미발행 수정", sync: "동기화 확인", unknown: "확인 전" };
+
+export function PostList({ posts, runs, onRun, current, issues, blog, menu, onOpen, onNew, onCollapse }: Props) {
   const [query, setQuery] = useState("");
-  const [only, setOnly] = useState<"all" | "draft">("all");
+  const [only, setOnly] = useState<"all" | "draft" | "attention">("all");
   const list = useRef<HTMLDivElement>(null);
   const active = useRef<HTMLButtonElement>(null);
   const [outside, setOutside] = useState(false);
@@ -29,13 +34,18 @@ export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, on
   const drafts = posts.filter((post) => post.draft).length;
   // A draft is not finished yet, so what it lacks is no news.
   const blocked = useMemo(() => new Set(issues.filter((issue) => issue.severity === "block").map((issue) => issue.file)), [issues]);
-  const searching = query.trim() !== "";
+  const byPost = useMemo(() => new Map(runs.map(run => [run.post, run])), [runs]);
+  const attention = useMemo(() => new Set(posts.filter(post => {
+    const run = byPost.get(post.path);
+    return (run && run.state !== "done" && run.state !== "running") || post.publication === "changed" || post.publication === "sync";
+  }).map(post => post.path)), [posts, byPost]);
+  const searching = query.trim() !== "" || only === "attention";
   const groups = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = posts.filter((post) => (only === "all" || post.draft)
+    const shown = posts.filter((post) => (only === "all" || (only === "draft" ? post.draft : attention.has(post.path)))
       && words.every((word) => `${post.title} ${post.path} ${post.category}`.toLowerCase().includes(word)));
     return groupPosts(shown);
-  }, [posts, only, query]);
+  }, [posts, only, query, attention]);
   const names = groups.map(([name]) => name);
   const allFolded = names.length > 0 && names.every((name) => folded.includes(name));
   const currentGroup = groups.find(([, entries]) => entries.some((entry) => entry.path === current))?.[0];
@@ -78,6 +88,7 @@ export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, on
           <div className="choice" role="group" aria-label="글 상태">
             <button aria-pressed={only === "all"} onClick={() => setOnly("all")}>전체 {posts.length}</button>
             <button aria-pressed={only === "draft"} onClick={() => setOnly("draft")}>초안 {drafts}</button>
+            <button aria-pressed={only === "attention"} onClick={() => setOnly("attention")}>확인 필요 {attention.size}</button>
           </div>
           {current && (hidden || outside) && <button className="icon-button" aria-label="현재 글 찾기" title="현재 글 찾기" onClick={revealCurrent}><Icon name="pin" /></button>}
           {names.length > 1 && !searching && <button className="icon-button" aria-label={allFolded ? "모두 펼치기" : "모두 접기"} title={allFolded ? "모두 펼치기" : "모두 접기"} onClick={() => setFolded(allFolded ? [] : names)}><Icon name={allFolded ? "unfold" : "fold"} /></button>}
@@ -94,14 +105,21 @@ export function PostList({ posts, current, issues, blog, menu, onOpen, onNew, on
                 </button>
               </h2>
               {open && <ul>
-                {entries.map((post) => (
-                  <li key={post.path}>
-                    <button ref={post.path === current ? active : undefined} className="post" title={`${post.title}\n${post.path}`} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
-                      <span className="post-title">{post.title}</span>
-                      {!post.draft && blocked.has(post.path) && <span className="tag-block">발행 막힘</span>}
-                    </button>
-                  </li>
-                ))}
+                {entries.map((post) => {
+                  const run = byPost.get(post.path);
+                  const label = run?.state === "failed" ? (run.step === "deploy" ? "배포 실패" : "발행 실패") : run && describeRun(run);
+                  return (
+                    <li key={post.path}>
+                      <button ref={post.path === current ? active : undefined} className="post" title={`${post.title}\n${post.path}`} aria-current={post.path === current ? "page" : undefined} onClick={() => onOpen(post.path)}>
+                        <span className="post-title">{post.title}</span>
+                        {!post.draft && blocked.has(post.path) && <span className="tag-block">발행 막힘</span>}
+                        {post.publication && <span className="tag-warn" title={post.comparedAt ? `저장된 원격 기준과 비교한 시각 ${new Date(post.comparedAt).toLocaleString("ko")}` : "원격 기준을 찾을 수 없습니다."}>{labels[post.publication]}</span>}
+                      </button>
+                      {run?.state === "done" && run.link && !post.draft && <a className="post-action" href={run.link.url} target="_blank" rel="noreferrer" aria-label={`${post.title} 공개 글 열기`}>공개 글 열기</a>}
+                      {run && run.state !== "done" && <button className="post-action" onClick={() => onRun(run.id)} aria-label={`${post.title} ${label}`}>{label}</button>}
+                    </li>
+                  );
+                })}
               </ul>}
             </section>
           );

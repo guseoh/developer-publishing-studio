@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { Field, Library, Series, Snippet, Tag } from "../shared/types.ts";
@@ -96,10 +97,74 @@ export async function addSeries(project: Project, input: Series): Promise<Series
   const list = JSON.parse(text) as { id: string; order?: number }[];
   if (list.some((entry) => entry.id === id)) throw new StudioError(409, "series", `이미 있는 시리즈 주소입니다: ${id}`);
   const order = Math.max(0, ...list.map((entry) => entry.order ?? 0)) + 10;
-  const entry = JSON.stringify({ id, title, description, order, status: "ongoing", featured: false }, null, 2).replace(/^/gm, "  ");
-  const end = text.lastIndexOf("]");
-  const next = `${text.slice(0, end).trimEnd()}${list.length ? "," : ""}\n${entry}\n${text.slice(end)}`;
-  JSON.parse(next);
-  await writeAtomic(real, restoreFormat(raw, next));
+  const entry = { id, title, description, order, status: "ongoing", featured: false };
+  await writeAtomic(real, appendEntries(raw, [entry], list.length));
   return { id, title, description };
+}
+
+function appendEntries(raw: string, entries: Json[], count: number): string {
+  const text = toEditorText(raw);
+  const added = entries.map(entry => JSON.stringify(entry, null, 2).replace(/^/gm, "  ")).join(",\n");
+  const end = text.lastIndexOf("]");
+  const next = `${text.slice(0, end).trimEnd()}${count ? "," : ""}\n${added}\n${text.slice(end)}`;
+  JSON.parse(next);
+  return restoreFormat(raw, next);
+}
+
+/** Only new definitions belong to a single post. Changes to shared definitions need a separate review. */
+export function postDefinitions(file: string, kind: "series" | "tags", refs: string[], base: string, local: string) {
+  const invalid = new StudioError(409, "definitions", `${file}에서 이 글에 필요한 항목을 구분할 수 없습니다. 중복된 키와 JSON 형식을 확인하세요.`);
+  const key = kind === "series" ? "id" : "slug";
+  function parse(raw: string) {
+    let entries: Json[];
+    try { entries = JSON.parse(toEditorText(raw)); } catch { throw invalid; }
+    if (!Array.isArray(entries)) throw invalid;
+    const map = new Map<string, Json>();
+    for (const entry of entries) {
+      const id = entry?.[key];
+      if (typeof id !== "string" || !id.trim() || map.has(id)) throw invalid;
+      map.set(id, entry);
+    }
+    return map;
+  }
+  const before = parse(base);
+  const after = parse(local);
+  const normalize = (name: string) => kind === "tags"
+    ? name.toLowerCase().replace(/[^a-z0-9가-힣]+/g, "-").replace(/^-+|-+$/g, "")
+    : name.trim();
+  const used = new Set(refs.map(normalize).filter(Boolean));
+  const namesOf = (entry: Json) => {
+    const names = [entry[key]];
+    if (kind === "tags") {
+      names.push(entry.name);
+      if (Array.isArray(entry.aliases)) names.push(...entry.aliases);
+    }
+    return names.filter((name): name is string => typeof name === "string").map(normalize).filter(Boolean);
+  };
+  const matches = (entry: Json) => namesOf(entry).some(name => used.has(name));
+  const reserved = new Set([...before.values()].flatMap(namesOf));
+  const added: Json[] = [];
+  const excluded: string[] = [];
+  for (const id of new Set([...before.keys(), ...after.keys()])) {
+    const old = before.get(id);
+    const next = after.get(id);
+    if (isDeepStrictEqual(old, next)) continue;
+    if (!(old && matches(old)) && !(next && matches(next))) {
+      excluded.push(id);
+    } else if (old || !next) {
+      throw new StudioError(409, "definitions", `${file}의 기존 항목 '${id}'가 수정되거나 삭제됐습니다. 다른 글에도 영향을 주므로 공용 변경을 별도로 검토하세요.`);
+    } else {
+      const names = namesOf(next);
+      if (names.some(name => reserved.has(name))) {
+        throw new StudioError(409, "definitions", `${file}의 '${id}'가 다른 항목의 이름이나 별칭과 겹칩니다. 중복을 해결한 뒤 다시 확인하세요.`);
+      }
+      for (const name of names) reserved.add(name);
+      added.push(next);
+    }
+  }
+  return {
+    content: added.length ? appendEntries(base, added, before.size) : base,
+    included: added.map(entry => String(entry[key])),
+    excluded
+  };
 }

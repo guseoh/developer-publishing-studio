@@ -1,5 +1,7 @@
 # 유사 서비스·사용자 후기 조사와 개선안
 
+> 이 문서는 12월 28일 당시의 조사 기록이다. 구현 이후의 판단은 [12월 30일 Inkit 후속 조사와 우선순위](service-review-2026-12-30.md)를 참고한다.
+
 - 조사일: 2026-12-28 (Studio `a9b0ded`, 블로그 `3167fff` 기준)
 - 앞선 문서: 블로그 저장소의 [사전 조사](https://github.com/guseoh/guseoh.github.io/blob/main/docs/studio/research.md)와 [설계](https://github.com/guseoh/guseoh.github.io/blob/main/docs/studio/design.md). 그때 열지 못한 Hacker News·velog·공식 문서를 더하고, 구현된 코드와 비교했다.
 

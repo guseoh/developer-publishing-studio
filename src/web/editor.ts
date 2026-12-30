@@ -6,7 +6,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { yamlFrontmatter } from "@codemirror/lang-yaml";
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState, type Extension, Prec, Transaction } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, type Extension, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, MatchDecorator, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import type { Issue } from "../shared/types.ts";
@@ -161,20 +161,36 @@ function indentItem(view: EditorView): boolean {
   return true;
 }
 
+// Keep line positions valid between a document change and the next Git response.
+function lineDecorations() {
+  const set = StateEffect.define<typeof Decoration.none>();
+  const field = StateField.define({
+    create: () => Decoration.none,
+    update(value, transaction) {
+      for (const effect of transaction.effects) {
+        if (effect.is(set)) return effect.value;
+      }
+      return transaction.docChanged ? value.map(transaction.changes) : value;
+    },
+    provide: field => EditorView.decorations.from(field)
+  });
+  return { set, field };
+}
+
 export class MarkdownEditor {
   readonly view: EditorView;
 
   readonly #sheet: HTMLElement;
-  readonly #annotation = new Compartment();
+  readonly #annotation = lineDecorations();
 
   annotate(line: number, label: string) {
     const doc = this.view.state.doc;
     const mark = label && line > 0 && line <= doc.lines
       ? [Decoration.line({ attributes: { "data-author": label } }).range(doc.line(line).from)] : [];
-    this.view.dispatch({ effects: this.#annotation.reconfigure(EditorView.decorations.of(Decoration.set(mark))) });
+    this.view.dispatch({ effects: this.#annotation.set.of(Decoration.set(mark)) });
   }
 
-  readonly #changes = new Compartment();
+  readonly #changes = lineDecorations();
 
   headRange(source: string): string | null {
     const { doc, selection } = this.view.state;
@@ -205,7 +221,7 @@ export class MarkdownEditor {
         decorations.push(Decoration.line({ class: "git-" + kind }).range(doc.line(n).from));
       }
     }
-    this.view.dispatch({ effects: this.#changes.reconfigure(EditorView.decorations.of(Decoration.set(decorations))) });
+    this.view.dispatch({ effects: this.#changes.set.of(Decoration.set(decorations)) });
     return lines;
   }
 
@@ -216,7 +232,7 @@ export class MarkdownEditor {
   constructor(sheet: HTMLElement, parent: HTMLElement, source: string, left: Left | undefined, { onEdit, onLine, onFiles, suggestions }: Hooks) {
     this.#sheet = sheet;
     const extensions = [
-      baseExtensions, onSheet, hiddenInfo, this.#annotation.of([]), this.#changes.of([]), this.#marks.of([]), history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
+      baseExtensions, onSheet, hiddenInfo, this.#annotation.field, this.#changes.field, this.#marks.of([]), history(), drawSelection(), dropCursor(), highlightActiveLine(), highlightActiveLineGutter(),
       highlightSelectionMatches(), search({ top: true }), lintGutter(), indentUnit.of("  "), assist(suggestions),
       Prec.highest(keymap.of([{ key: "Enter", run: endQuote }])),
       keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, { key: "Tab", run: indentItem, shift: indentLess }]),

@@ -10,6 +10,8 @@ test.use({ onGitHub: true });
 
 test("초안 하나를 Studio만으로 발행한다", async ({ desk, remote }) => {
   const { page, blog, open, type } = desk;
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
   remote!.change({ check: "pending" });
   await open("둘");
   await type("발행할 문장");
@@ -17,7 +19,7 @@ test("초안 하나를 Studio만으로 발행한다", async ({ desk, remote }) =
   await page.getByRole("button", { name: "발행", exact: true }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByRole("heading", { name: "이대로 발행할까요?" })).toBeVisible();
-  await expect(sheet.getByRole("listitem")).toHaveText(["수정src/content/blog/security/two.md"]);
+  await expect(sheet.getByRole("listitem")).toHaveText(["수정src/content/blog/security/two.md발행할 글"]);
   await expect(sheet.getByLabel("커밋 메시지")).toHaveValue("post: 둘 수정");
   await expect(sheet.locator(".comparison")).toContainText("발행할 문장");
   await expect(sheet.locator(".cm-deletedChunk").first()).toContainText("draft: true");
@@ -43,12 +45,15 @@ test("초안 하나를 Studio만으로 발행한다", async ({ desk, remote }) =
 
   // Writing goes on while GitHub is checking.
   await sheet.getByRole("button", { name: "닫기" }).click();
-  await expect(page.getByRole("button", { name: "발행 중: GitHub 검사" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "발행 중: GitHub 검사 둘", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "둘 발행 중: GitHub 검사", exact: true })).toBeVisible();
   await expect(page.locator(".pane-head .tag-draft")).toBeVisible();
 
   remote!.change({ check: "success" });
   await expect(page.locator(".pane-head .tag-draft")).toHaveCount(0);
   await expect(page.getByText("다른 프로그램이 이 글을 바꿔")).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await expect(page.getByRole("navigation", { name: "글 목록" })).toBeVisible();
   await open("하나");
   await type("다른 글");
   await page.getByRole("button", { name: "발행 완료" }).click();
@@ -110,13 +115,16 @@ test("새로고침해도 발행 상태가 남고, 검사 실패는 고쳐서 같
   await sheet.getByRole("button", { name: "발행하기" }).click();
   await expect(sheet.getByRole("alert")).toContainText("GitHub 검사(validate)에 실패");
   await page.reload();
-  await page.getByRole("button", { name: "발행 멈춤" }).click();
+  const list = page.getByRole("navigation", { name: "글 목록" });
+  await list.getByRole("button", { name: /^확인 필요/ }).click();
+  await list.getByRole("button", { name: "둘 발행 실패" }).click();
   await writeFile(blog.file("security/two.md"), post("둘", "고친 본문"));
   remote!.change({ check: "success" });
   await sheet.getByRole("button", { name: "글을 다시 확인하기" }).click();
   await sheet.getByRole("button", { name: "발행하기" }).click();
   await expect(sheet.getByRole("heading", { name: "발행했습니다" })).toBeVisible();
   expect(remote!.state().pulls).toHaveLength(1);
+  await expect(list.getByRole("link", { name: "둘 공개 글 열기" })).toHaveAttribute("href", /\/blog\/security\/two\//);
 });
 
 test("실패한 발행을 지울 때 PR도 닫을지 묻는다", async ({ desk, remote }) => {

@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { PublishRun } from "../../src/shared/types.ts";
 import { GitHub } from "../../src/server/github.ts";
+import { postDefinitions } from "../../src/server/library.ts";
 import { Links } from "../../src/server/links.ts";
 import { loadProject } from "../../src/server/project.ts";
 import { PostStore } from "../../src/server/posts.ts";
@@ -52,6 +53,52 @@ const local = (name: string) => readFile(remote.blog.file(name), "utf8");
 /** Checkouts that were not removed. The record itself may be in the middle of a save. */
 const leftovers = async () => (await readdir(path.join(remote.blog.data, "publish"), { recursive: true })).filter((name) => !/^\w{16}$|runs\.json(\.\w+\.studio-tmp)?$/.test(name));
 
+test("태그 별칭으로 참조한 항목만 추가하고 기존 항목 변경과 별칭 중복은 막는다", () => {
+  const base = JSON.stringify([{ slug: "spring", name: "Spring" }]);
+  const select = (entries: unknown[]) => postDefinitions("tags.json", "tags", ["Cloud API"], base, JSON.stringify(entries));
+  const cloud = { slug: "cloud", aliases: ["cloud-api"] };
+  const result = select([...JSON.parse(base), cloud, { slug: "other" }]);
+  assert.deepEqual(JSON.parse(result.content), [...JSON.parse(base), cloud]);
+  assert.deepEqual(result.excluded, ["other"]);
+  assert.throws(() => select([...JSON.parse(base), cloud, { slug: "cloud-api" }]), /겹칩니다/);
+  assert.throws(() => select([...JSON.parse(base), { ...cloud, aliases: ["cloud-api", "spring"] }]), /겹칩니다/);
+  assert.throws(() => select([{ slug: "spring", aliases: ["cloud-api"] }]), /수정되거나 삭제/);
+});
+
+test("공용 파일에서 글이 참조한 새 항목만 발행하고 로컬 수정은 보존한다", async () => {
+  const series = path.join(remote.blog.root, "src/data/series.json");
+  const tags = path.join(remote.blog.root, "src/data/tags.json");
+  const definitions = [{ id: "other" }, { id: "needed" }];
+  const localSeries = JSON.stringify([...JSON.parse(await readFile(series, "utf8")), ...definitions]);
+  await writeFile(series, localSeries);
+  await writeFile(tags, JSON.stringify([...JSON.parse(await readFile(tags, "utf8")), { slug: "other", name: "Other" }]));
+  await writeFile(remote.blog.file("jpa/new.md"), post("새 글", "본문", DRAFT + "series: needed\nchapter: 1\n"));
+  const run = await review();
+  assert.deepEqual(run.files.map(file => file.path), [FILE, "src/data/series.json"]);
+  assert.match(run.notes.join(" "), /제외한 항목.*other/);
+  await publisher.approve(run.id, run.commitMessage, run.preview!.id);
+  await reaches("done");
+  const published = JSON.parse(remote.origin("show", "main:src/data/series.json"));
+  assert.deepEqual(published.map((entry: { id: string }) => entry.id), ["jpa-basics", "needed"]);
+  assert.equal(await readFile(series, "utf8"), localSeries);
+  assert.doesNotMatch(remote.origin("show", "main:src/data/tags.json"), /other/);
+});
+
+test("공개 글의 저장 및 커밋과 원격 전용 변경을 구분한다", async () => {
+  const state = async () => (await publisher.listPosts()).find(post => post.path === "jpa/one.md")?.publication;
+  remote.git("fetch", "origin", "main");
+  assert.equal(await state(), undefined);
+  await writeFile(remote.blog.file("jpa/one.md"), post("수정"));
+  assert.equal(await state(), "changed");
+  remote.git("commit", "-am", "로컬 수정");
+  assert.equal(await state(), "changed");
+  await writeFile(remote.blog.file("jpa/one.md"), post("하나", "본문\n\n![그림](one.png)"));
+  remote.git("commit", "-am", "원래 내용 복원");
+  remote.commit({ "src/content/blog/jpa/one.md": post("원격 수정") });
+  remote.git("fetch", "origin", "main");
+  assert.equal(await state(), "sync");
+});
+
 test("새 글을 PR로 발행하고 배포까지 확인한다", async () => {
   // Unrelated work in progress must survive untouched.
   await writeFile(remote.blog.file("jpa/other.md"), post("고치는 중"));
@@ -59,7 +106,7 @@ test("새 글을 PR로 발행하고 배포까지 확인한다", async () => {
   remote.git("add", "staged.txt");
 
   const run = await review();
-  assert.deepEqual(run.files, [{ path: FILE, change: "added" }, { path: "src/content/blog/jpa/new.png", change: "added" }]);
+  assert.deepEqual(run.files, [{ path: FILE, change: "added", reason: "발행할 글" }, { path: "src/content/blog/jpa/new.png", change: "added", reason: "본문에서 참조" }]);
   assert.equal(run.commitMessage, "post: 새 글");
   assert.equal(run.manual, undefined);
   const { before, after } = await publisher.comparison(run.id);
@@ -122,6 +169,11 @@ test("발행을 막는 문제가 있으면 아무것도 바꾸지 않고 멈춘�
   assert.match(broken.log ?? "", /이미지를 처리하지 못했습니다/);
   assert.equal(publisher.runs.length, 1);
   assert.deepEqual(await leftovers(), []);
+  await publisher.close();
+  const restarted = await createPublisher();
+  extra.push(restarted);
+  assert.equal(restarted.runs[0]?.state, "failed");
+  assert.equal(restarted.runs[0]?.step, "build");
 });
 
 test("확인한 뒤 글을 고치면 다시 확인하게 한다", async () => {
@@ -253,7 +305,7 @@ test("로컬이 뒤처져 있어도 고치지 않은 파일은 최신 것을 남
   remote.commit({ "src/content/blog/jpa/one.png": "newer", "src/data/tags.json": "[]", "added.txt": "x" });
   await writeFile(remote.blog.file("jpa/one.md"), post("하나", "내 수정\n\n![그림](one.png)"));
   const run = await review("jpa/one.md");
-  assert.deepEqual(run.files, [{ path: "src/content/blog/jpa/one.md", change: "modified" }]);
+  assert.deepEqual(run.files, [{ path: "src/content/blog/jpa/one.md", change: "modified", reason: "발행할 글" }]);
   await publisher.approve(run.id, run.commitMessage, run.preview!.id);
   await reaches("done");
   assert.equal(remote.origin("show", "main:src/content/blog/jpa/one.png"), "newer");
@@ -449,7 +501,7 @@ test("여러 글이 쓰는 이미지의 이름을 바꾸면 한 번에 발행한
 
   await publisher.cancel(run.id);
   const next = await review("jpa/two.md");
-  assert.deepEqual(next.files, [{ path: `${content}/two.md`, change: "modified" }]);
+  assert.deepEqual(next.files, [{ path: `${content}/two.md`, change: "modified", reason: "발행할 글" }]);
 });
 
 test("지운 이미지를 발행된 다른 글이 아직 쓰면 GitHub에는 남긴다", async () => {
@@ -458,7 +510,7 @@ test("지운 이미지를 발행된 다른 글이 아직 쓰면 GitHub에는 남
   await writeFile(remote.blog.file("jpa/one.md"), post("하나", "그림을 뺐다"));
   await rm(remote.blog.file("jpa/one.png"));
   const run = await review("jpa/one.md");
-  assert.deepEqual(run.files, [{ path: "src/content/blog/jpa/one.md", change: "modified" }]);
+  assert.deepEqual(run.files, [{ path: "src/content/blog/jpa/one.md", change: "modified", reason: "발행할 글" }]);
   assert.deepEqual(run.notes, []);
 });
 

@@ -63,6 +63,32 @@ export class Git {
     return (await this.#try(["merge-base", a, b])).stdout.trim() || null;
   }
 
+  /** Compare the working tree, including local commits, with the last fetched branch. */
+  async postChanges(prefix: string, branch?: string) {
+    const ref = `refs/remotes/origin/${branch ?? "HEAD"}`;
+    const commit = await this.run(["rev-parse", "--verify", ref]).catch(async error => {
+      if (branch) throw error;
+      return this.run(["rev-parse", "--verify", "refs/remotes/origin/main"]);
+    });
+    const remote = commit.trim();
+    const base = await this.mergeBase("HEAD", remote);
+    const changes = async (revision: string) => {
+      const paths = await this.run(["diff", "--no-renames", "--name-only", "-z", revision, "--", prefix]);
+      return new Set(paths.split("\0"));
+    };
+    const [different, local, untracked] = await Promise.all([
+      changes(remote), base ? changes(base) : Promise.resolve(null),
+      this.run(["ls-files", "--others", "--exclude-standard", "-z", "--", prefix])
+    ]);
+    for (const file of untracked.split("\0")) {
+      if (file) {
+        different.add(file);
+        local?.add(file);
+      }
+    }
+    return { different, local };
+  }
+
   /** Files of a commit under `paths`, or an empty map when there is no such commit. */
   async files(commit: string, paths: string[]): Promise<Map<string, string>> {
     const { code, stdout } = await this.#try(["ls-tree", "-r", "-z", commit, "--", ...paths]);

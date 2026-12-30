@@ -123,8 +123,12 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   /** The latest values, for callbacks the editor keeps for as long as a post is open. */
   const latest = useRef<{ publishing: boolean; run: (id: CommandId) => void; goTo: (line: number) => void; suggestions: () => Suggestions; addFiles: (files: File[]) => void }>(null!);
 
+  const postRequest = useRef(0);
   const loadPosts = useCallback(() => {
-    api.posts().then(setPosts, (error: Error) => setNotice(error.message));
+    const request = ++postRequest.current;
+    api.posts().then(list => {
+      if (request === postRequest.current) setPosts(list);
+    }, (error: Error) => setNotice(error.message));
   }, []);
 
   const loadLibrary = useCallback(() => api.library().then((value) => {
@@ -230,10 +234,16 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
   // The effects below subscribe once and read the latest state through refs.
   useEffect(() => {
     const seen = { check: initial.revision, publish: initial.revision };
+    let previousRuns = initial.publish;
     const stop = listen((event) => {
       if (event.type in seen) seen[event.type as keyof typeof seen] = event.revision;
       if (event.type === "check") setCheck(event.check);
-      if (event.type === "publish") setRuns(event.runs);
+      if (event.type === "publish") {
+        setRuns(event.runs);
+        if (event.runs.some(run => (run.state === "done" || run.state === "review") &&
+          !previousRuns.some(old => old.id === run.id && old.state === run.state))) loadPosts();
+        previousRuns = event.runs;
+      }
       if (event.type === "library") void loadLibrary();
       if (event.type === "project") api.state().then(onReload, () => undefined);
       if (event.type === "file") {
@@ -701,6 +711,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
     <div className="workbench" data-list={showList} data-focus={focused}>
       {showList && <PostList
         posts={posts} current={current} issues={check.issues} blog={initial.project?.name ?? ""}
+        runs={runs} onRun={setShown}
         menu={[{ label: "명령 팔레트", keys: "Ctrl+Shift+P", run: () => setPanel("명령 팔레트") }, { label: "Git 변경 사항", run: showGit }, { label: "이미지 관리", run: () => openTool("images", null) }, { label: "외부 링크 확인", run: () => openTool("links", null) }, { label: "단축키", run: () => setDialog("shortcuts") }, { label: "다른 블로그 열기", run: switchBlog }]}
         onOpen={(path) => void openPost(path)} onNew={newPost} onCollapse={() => setShowList(false)}
       />}
@@ -836,7 +847,7 @@ export function Workbench({ initial, onReload, onSwitch }: Props) {
         </div>
       </main>
 
-      {panel === "Git" ? <GitPanel close={() => setPanel(null)} refresh={() => setRevision(v => v + 1)}
+      {panel === "Git" ? <GitPanel close={() => setPanel(null)} refresh={() => { setRevision(v => v + 1); loadPosts(); }}
         open={path => { setPanel(null); void openPost(path, undefined, true); }} />
         : panel === "줄 기록" ? <Dialog title="줄별 커밋 기록" onClose={() => setPanel(null)} actions={<button onClick={() => setPanel(null)}>닫기</button>}>
           <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{lineLog}</pre>
