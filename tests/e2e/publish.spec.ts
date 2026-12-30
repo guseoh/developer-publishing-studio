@@ -116,11 +116,16 @@ test("새로고침해도 발행 상태가 남고, 검사 실패는 고쳐서 같
   await expect(sheet.getByRole("alert")).toContainText("GitHub 검사(validate)에 실패");
   await page.reload();
   const list = page.getByRole("navigation", { name: "글 목록" });
+  const editor = page.getByRole("textbox", { name: "Markdown 원문", includeHidden: true });
+  await expect(editor).toContainText("두 번째 본문");
   await list.getByRole("button", { name: /^확인 필요/ }).click();
   await list.getByRole("button", { name: "둘 발행 실패" }).click();
   await writeFile(blog.file("security/two.md"), post("둘", "고친 본문"));
+  // Wait for the file watcher to update the editor before starting the next check.
+  await expect(editor).toContainText("고친 본문");
   remote!.change({ check: "success" });
   await sheet.getByRole("button", { name: "글을 다시 확인하기" }).click();
+  await expect(sheet.locator(".comparison")).toContainText("고친 본문");
   await sheet.getByRole("button", { name: "발행하기" }).click();
   await expect(sheet.getByRole("heading", { name: "발행했습니다" })).toBeVisible();
   expect(remote!.state().pulls).toHaveLength(1);
